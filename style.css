@@ -236,3 +236,24 @@ label.gap{align-items:flex-start;flex-wrap:nowrap}label.gap input[type=checkbox]
 .st-btn{cursor:pointer;border:0;font:inherit;font-size:12px;font-weight:650;display:inline-flex;align-items:center;gap:5px}.st-btn:hover{filter:brightness(.96)}.st-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .dd-chev.sm{width:5px;height:5px;border-width:0 1.5px 1.5px 0;margin-top:-2px}.dd-opt small{display:block;font-size:11px;color:var(--mute);font-weight:400}
 .strow{display:grid;grid-template-columns:1fr 150px auto auto auto;gap:6px;align-items:center;margin-bottom:6px}.strow input{min-width:0}@media(max-width:640px){.strow{grid-template-columns:1fr 1fr auto auto auto}}
+
+/* split status button */
+.st-split{display:inline-flex;align-items:stretch;padding:0;overflow:hidden;white-space:nowrap}
+.st-split button{background:none;border:0;color:inherit;font:inherit;font-weight:650;cursor:pointer;padding:4px 9px}
+.st-split .st-main:hover,.st-split .st-arrow:hover{background:rgba(127,127,127,.18)}.st-split .st-arrow{padding:4px 8px;border-left:1px solid rgba(127,127,127,.35);display:inline-flex;align-items:center}
+.st-split button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* Your data card */
+.paths{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:baseline;font-size:12px;color:var(--mute)}.paths code{font:12px/1.5 ui-monospace,Menlo,monospace;word-break:break-all;color:var(--ink);background:var(--soft);padding:3px 8px;border-radius:8px}
+.danger{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}.drow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:8px 0}.drow>div{min-width:0}.drow .btn{flex:none}
+@media(max-width:640px){.drow{flex-direction:column;align-items:flex-start}}
+
+/* floating running-session pill, on every screen */
+.fab-timer{position:fixed;right:18px;bottom:18px;z-index:40;border:0;border-radius:999px;background:var(--accent);color:#fff;font:650 14px/1 inherit;padding:12px 18px;box-shadow:0 8px 24px rgba(79,70,229,.4);cursor:pointer;font-variant-numeric:tabular-nums}
+.fab-timer:hover{filter:brightness(1.08)}.fab-timer:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media(max-width:900px){.fab-timer{right:12px;bottom:calc(88px + env(safe-area-inset-bottom));padding:10px 14px;font-size:13px}}
+/* expandable topic tiles */
+.card.sec{display:block;padding:0;cursor:default}.card.sec:hover{transform:none}
+.sec .shead{display:flex;gap:14px;align-items:center;cursor:pointer;padding:14px 16px;border-radius:inherit}.sec .shead:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.sec .shead .dd-chev{flex:none;transition:transform .15s}.sec .shead .dd-chev.up{transform:rotate(-135deg)}
+.sec.open{grid-column:1/-1;border-color:var(--accent)}.sec .sbody{padding:0 14px 8px;border-top:1px solid var(--line)}.sec .sbody .sp{flex:1}.sec .sbody .gap{padding-top:10px}
+.sec.open,.sec.open.cur{background:var(--card)}
