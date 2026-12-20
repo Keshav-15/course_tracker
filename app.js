@@ -179,7 +179,9 @@ function motive() {
   if (s.atRisk) return 'Study a little today to keep your ' + s.cur + '-day streak.';
   return T.vDone ? 'Pick up where you left off.' : 'Start with the first video.';
 }
+let edits = 0;   // counts every data change, so an old Undo can tell it is out of date
 function commit(noRender) {
+  edits++;
   today = K.ymd(new Date()); syncCourses(); D = K.derive(COURSES, data, today); applyTheme(); save(); if (!noRender) render(); celebrate();
 }
 function applyTheme() {
@@ -190,9 +192,9 @@ function applyTheme() {
 /* ---------- toast / undo / modal / menu ---------- */
 let toastT = null;
 function toast(msg, undo) {
-  document.querySelectorAll('.toast').forEach(x => x.remove()); clearTimeout(toastT);
+  document.querySelectorAll('.toast').forEach(x => x.remove()); clearTimeout(toastT); const e0 = edits;   // Undo only works while nothing else has changed
   const t = h('div', { class: 'toast', role: 'status' }, h('span', null, msg),
-    undo && h('button', { onclick: () => { undo(); t.remove(); } }, 'Undo'));
+    undo && h('button', { onclick: () => { t.remove(); if (edits !== e0) { toast('Too much changed since then to undo.'); return; } undo(); } }, 'Undo'));
   document.body.append(t); toastT = setTimeout(() => t.remove(), undo ? 7000 : 3000);
 }
 const snap = (withActive, withCourses) => JSON.stringify(Object.assign({ s: data.sessions, f: data.flags, c: data.custom, st: withCourses ? data.settings : { lastCourse: data.settings.lastCourse } }, withActive ? { a: data.active } : {}, withCourses ? { co: data.courses, me: data.meta, rm: data.removed } : {}));
@@ -280,6 +282,7 @@ function statusBtn(type, item, x, after) {
   const btn = h('button', { type: 'button', class: 'pill st-btn ' + KIND_CLS[k], 'aria-haspopup': 'listbox', title: 'Change status', onclick: e => { e.preventDefault(); if (close) close(); else close = openMenu(btn, stList().map(y => [y.id, y.name, y.kind === 'prior' ? 'counts as done, no study time' : '']), s.id, sid => setStatus(type, item, sid, after), () => { close = null; }); } }, name, h('i', { class: 'dd-chev sm' }));
   return btn;
 }
+function editStatuses(msg, fn) { const before = snap(false, true); fn(); commit(); toast(msg, () => restore(before)); }
 function deleteStatus(id) {
   const list = stList(), i = list.findIndex(y => y.id === id), s = list[i], same = list.filter(y => y.kind === s.kind);
   if (same.length < 2) { toast('Keep at least one "' + KIND_NAME[s.kind] + '" status.'); return; }
@@ -909,12 +912,12 @@ async function viewSettings() {
       h('div', { class: 'card' }, h('h3', null, 'Goals'), h('div', { class: 'two' }, num('revisionDays', 'Revision interval (days)', { min: 1, max: 60 })),
         h('div', { class: 'two' }, num('dailyHours', 'Daily target (hours)', { min: 0, max: 16, step: 0.5 }), num('weeklyHours', 'Weekly target (hours)', { min: 0, max: 100, step: 1 })),
         h('div', { class: 'tiny muted' }, 'Time estimates use the video length. Watch at any speed you like.')),
-      h('div', { class: 'card' }, h('h3', null, 'Statuses', h('button', { class: 'btn sm', onclick: () => { if (st.statuses.length >= 16) { toast('Up to 16 statuses.'); return; } let id; do id = 's' + Math.random().toString(36).slice(2, 6); while (st.statuses.some(y => y.id === id)); st.statuses.push({ id, name: 'New status', kind: 'progress' }); commit(); } }, '＋ Add')),
+      h('div', { class: 'card' }, h('h3', null, 'Statuses', h('button', { class: 'btn sm', onclick: () => { if (st.statuses.length >= 16) { toast('Up to 16 statuses.'); return; } let id; do id = 's' + Math.random().toString(36).slice(2, 6); while (st.statuses.some(y => y.id === id)); editStatuses('Status added', () => st.statuses.push({ id, name: 'New status', kind: 'progress' })); } }, '＋ Add')),
         h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, 'The status menu on every video and problem. The type says how it counts. Deleting a status moves its items to the one before it.'),
-        st.statuses.map((s, i) => h('div', { class: 'strow' }, h('input', { type: 'text', maxlength: 24, value: s.name, 'aria-label': 'Status name', onchange: e => { s.name = e.target.value.trim() || s.name; commit(); } }),
-          dd(K.KINDS.map(k => [k, KIND_NAME[k]]), s.kind, k => { if (st.statuses.filter(y => y.kind === s.kind).length < 2) { toast('Keep at least one "' + KIND_NAME[s.kind] + '" status.'); render(); return; } s.kind = k; commit(); }, 'Type'),
-          h('button', { class: 'btn sm ghost', 'aria-label': 'Move up', disabled: i === 0, onclick: () => { [st.statuses[i - 1], st.statuses[i]] = [st.statuses[i], st.statuses[i - 1]]; commit(); } }, '↑'),
-          h('button', { class: 'btn sm ghost', 'aria-label': 'Move down', disabled: i === st.statuses.length - 1, onclick: () => { [st.statuses[i + 1], st.statuses[i]] = [st.statuses[i], st.statuses[i + 1]]; commit(); } }, '↓'),
+        st.statuses.map((s, i) => h('div', { class: 'strow' }, h('input', { type: 'text', maxlength: 24, value: s.name, 'aria-label': 'Status name', onchange: e => { const n = e.target.value.trim(); if (n && n !== s.name) editStatuses('Renamed', () => { s.name = n; }); } }),
+          dd(K.KINDS.map(k => [k, KIND_NAME[k]]), s.kind, k => { if (st.statuses.filter(y => y.kind === s.kind).length < 2) { toast('Keep at least one "' + KIND_NAME[s.kind] + '" status.'); render(); return; } editStatuses('Type changed', () => { s.kind = k; }); }, 'Type'),
+          h('button', { class: 'btn sm ghost', 'aria-label': 'Move up', disabled: i === 0, onclick: () => editStatuses('Moved', () => { [st.statuses[i - 1], st.statuses[i]] = [st.statuses[i], st.statuses[i - 1]]; }) }, '↑'),
+          h('button', { class: 'btn sm ghost', 'aria-label': 'Move down', disabled: i === st.statuses.length - 1, onclick: () => editStatuses('Moved', () => { [st.statuses[i + 1], st.statuses[i]] = [st.statuses[i], st.statuses[i + 1]]; }) }, '↓'),
           h('button', { class: 'btn sm bad', 'aria-label': 'Delete status', onclick: () => deleteStatus(s.id) }, '×')))),
       h('div', { class: 'card' }, h('h3', null, 'Days off (streak pauses, never breaks)'), h('div', { class: 'two' }, h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Weekly day off'), h('select', { onchange: e => { st.dayOff = e.target.value; commit(); } }, ['None', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => h('option', { value: d, selected: st.dayOff === d }, d)))),
         h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Add a rest / holiday date'), h('input', { type: 'date', onchange: e => { if (e.target.value && !st.restDays.includes(e.target.value)) { st.restDays.push(e.target.value); commit(); } } }))), rest()),

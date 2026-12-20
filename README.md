@@ -60,7 +60,7 @@ Rebuild with `python3 tools/build_a2z.py sheet.json playlist.json`.
 Namaste DSA, Striver's A2Z, NeetCode 150 and Blind 75 are added for everyone. Either can be removed (Settings → Courses → Remove) and brought back later (Settings → Restore). Your progress is kept either way.
 
 ### NeetCode 150 and Blind 75 (ready-made)
-`courses/neetcode-150.json` and `courses/blind-75.json` are built by `tools/build_neetcode.js` from NeetCode's problem table (each problem has its LeetCode link, NeetCode link, solution code link and YouTube video). Rebuild: `node tools/build_neetcode.js neetcode150.js [leetcode150.har]`.
+`courses/neetcode-150.json` and `courses/blind-75.json` are built by `tools/build_neetcode.js` from NeetCode's problem table (each problem has its LeetCode link, NeetCode link, solution code link and YouTube video). Rebuild: `node tools/build_neetcode.js neetcode150.js [leetcode150.har]`. Problem ids stay stable across rebuilds (matched by LeetCode slug), so saved progress is safe.
 
 ### Statuses, "done before" and problem codes
 - Click the status label on any video or problem to change it (Settings → Statuses lets you add, rename, reorder and delete statuses; each has a type that decides how it counts). Deleting a status moves its items to the one before it.

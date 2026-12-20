@@ -76,6 +76,7 @@
     }));
     out.flags = cleanFlags(raw.flags);
     out.custom = (Array.isArray(raw.custom) ? raw.custom : []).filter(c => c && c.name).map((c, i) => ({ id: String(c.id || 'c' + (i + 1)).slice(0, 12), course: typeof c.course === 'string' && /^[a-z0-9-]{2,20}$/.test(c.course) ? c.course : 'namaste', topic: Math.max(0, Math.floor(+c.topic || 0)), name: String(c.name), level: ['Easy', 'Medium', 'Hard'].includes(c.level) ? c.level : 'Medium', link: /^https?:\/\//i.test(String(c.link || '')) ? String(c.link) : '' }));
+    { const used = new Set(); let n = 0; for (const cp of out.custom) { if (/^c\d+$/.test(cp.id) && !used.has(cp.id)) { used.add(cp.id); continue; } while (used.has('c' + (++n)) || out.custom.some(o => o !== cp && o.id === 'c' + n)); cp.id = 'c' + n; used.add(cp.id); } }   // custom ids: c<number>, unique
     out.removed = [...new Set((Array.isArray(raw.removed) ? raw.removed : []).filter(x => typeof x === 'string' && /^[a-z0-9-]{2,20}$/.test(x)))].slice(0, 20);   // built-in courses the user deleted
     const seen = new Set(['namaste']);
     out.courses = (Array.isArray(raw.courses) ? raw.courses : []).map(cleanCourse).filter(c => c && !seen.has(c.id) && seen.add(c.id)).slice(0, MAX_COURSES);

@@ -1,6 +1,6 @@
 /* Build courses/neetcode-150.json and courses/blind-75.json.
- * NOTE: problem ids are positions in the output. Saved progress refers to them, so only rebuild when the source table is unchanged
- * (or accept that ids may shift). The committed JSON files are the source of truth for existing progress.
+ * Ids are kept stable: a problem already in the existing output file keeps its id (matched by LeetCode slug), new problems get the next free id,
+ * and a problem's video id equals its id. Saved progress therefore survives a rebuild even if the source table changes order.
  *   node tools/build_neetcode.js neetcode150.js [leetcode150.har]
  * neetcode150.js  NeetCode's site chunk that holds the problem table (problem, pattern, LeetCode slug, YouTube id, ...)
  * leetcode150.har optional: a saved LeetCode "favoriteQuestionList" response; adds topic tags and the LeetCode number.
@@ -34,9 +34,12 @@ function readTags(file) {
 const LC = 'https://leetcode.com/problems/', NC = 'https://neetcode.io/problems/', GH = 'https://github.com/neetcode-gh/leetcode/blob/main/python/';
 const ORDER = ['Arrays & Hashing', 'Two Pointers', 'Sliding Window', 'Stack', 'Binary Search', 'Linked List', 'Trees', 'Heap / Priority Queue', 'Backtracking', 'Tries', 'Graphs', 'Advanced Graphs', '1-D Dynamic Programming', '2-D Dynamic Programming', 'Greedy', 'Intervals', 'Math & Geometry', 'Bit Manipulation'];
 const LEVEL = { Easy: 0, Medium: 1, Hard: 2 };
+const outDir = path.join(__dirname, '..', 'courses');
 const table = readTable(jsFile), tags = readTags(harFile);
 
 function build(id, name, flag) {
+  let old = {}, next = 1;   // slug -> id from the existing output
+  try { for (const p of JSON.parse(fs.readFileSync(path.join(outDir, id + '.json'), 'utf8')).problems) { old[p.link] = p.id; next = Math.max(next, p.id + 1); } } catch (e) { /* first build */ }
   const list = table.filter(p => p[flag]), sections = [], videos = [], problems = [];
   for (const pat of ORDER) {
     const inPat = list.filter(p => p.pattern === pat).map((p, i) => [p, i]).sort((a, b) => LEVEL[a[0].difficulty] - LEVEL[b[0].difficulty] || a[1] - b[1]).map(x => x[0]);   // easy to hard, table order otherwise
@@ -47,14 +50,14 @@ function build(id, name, flag) {
       const links = [{ l: 'LC', u: LC + slug + '/' }];
       if (p.ncLink) links.push({ l: 'NC', u: NC + p.ncLink.replace(/\/$/, '') });
       if (p.code) links.push({ l: 'CODE', u: GH + p.code + '.py' });
+      const pid = old[links[0].u] || next++;
       let vi = null;
-      if (p.video) { videos.push({ id: videos.length + 1, sec: si, title: p.problem, len: null, url: 'https://www.youtube.com/watch?v=' + p.video }); vi = videos.length; }
-      problems.push({ id: problems.length + 1, topic: si, name: p.problem, level: p.difficulty, links, link: links[0].u, video: vi, t: 0, num, tags: meta.tags || [], pro: !!(p.pro || meta.pro) });
+      if (p.video) { videos.push({ id: pid, sec: si, title: p.problem, len: null, url: 'https://www.youtube.com/watch?v=' + p.video }); vi = pid; }
+      problems.push({ id: pid, topic: si, name: p.problem, level: p.difficulty, links, link: links[0].u, video: vi, t: 0, num, tags: meta.tags || [], pro: !!(p.pro || meta.pro) });
     }
   }
   return { id, name, aligned: true, sections, topics: sections.map(s => s.name), videos, problems };
 }
-const outDir = path.join(__dirname, '..', 'courses');
 for (const [id, name, flag] of [['neetcode-150', 'NeetCode 150', 'neetcode150'], ['blind-75', 'Blind 75', 'blind75']]) {
   const c = build(id, name, flag); fs.writeFileSync(path.join(outDir, id + '.json'), JSON.stringify(c));
   console.log(name + ': ' + c.sections.length + ' sections, ' + c.problems.length + ' problems, ' + c.videos.length + ' videos, ' + c.problems.filter(p => p.tags.length).length + ' with LeetCode tags, ' + c.problems.filter(p => p.pro).length + ' premium');

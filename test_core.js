@@ -152,5 +152,6 @@ console.log('core tests passed:', n);
   const used = new Set(), a1 = K.prepare({ id: 'aaa', name: 'Data Structures', videos: [], problems: [], sections: [], topics: [] }, 0, used), a2 = K.prepare({ id: 'bbb', name: 'Dynamic Systems', videos: [], problems: [], sections: [], topics: [] }, 1, used);
   assert.notStrictEqual(a1.prefix, a2.prefix); assert.strictEqual(K.prefixOf('constructor', 'X'), 'X');
   const oddIds = K.importCourse({ name: 'nnn', videos: [{ id: 1.5, title: 'a' }, { id: 2, title: 'b' }], problems: [{ id: 1e9, name: 'x' }] }, [], 'nnn'); assert.deepStrictEqual(oddIds.videos.map(v => v.id), [1, 2]); assert.strictEqual(oddIds.problems.length, 0);
+  assert.deepStrictEqual(K.normalize({ custom: [{ id: 'c1', name: 'a' }, { id: 'c1', name: 'b' }, { id: '5', name: 'c' }] }).custom.map(c => c.id), ['c1', 'c2', 'c3']);   // custom ids stay unique
   console.log('cleanup tests passed');
 }
