@@ -18,11 +18,24 @@
     : Math.max(0, +s.minutes || 0);
   const fmtMin = m => { m = Math.round(m); if (m < 60) return m + 'm'; const h = Math.floor(m / 60); return h + 'h' + (m % 60 ? ' ' + pad(m % 60) + 'm' : ''); };
 
+  /* Workflow statuses. Each has a kind that decides what it means for the numbers:
+     todo (nothing counted), progress (started), done (finished today), prior (finished before), skip (out of totals). */
+  const KINDS = ['todo', 'progress', 'done', 'prior', 'skip'];
+  const DEFAULT_STATUSES = () => [{ id: 'todo', name: 'Not started', kind: 'todo' }, { id: 'wip', name: 'In progress', kind: 'progress' }, { id: 'done', name: 'Done', kind: 'done' }, { id: 'prior', name: 'Already done', kind: 'prior' }, { id: 'skip', name: 'Skipped', kind: 'skip' }];
+  function cleanStatuses(raw) {
+    const seen = new Set(), out = [];
+    for (const s of Array.isArray(raw) ? raw.slice(0, 16) : []) {
+      if (!s || !/^[a-z0-9]{1,12}$/.test(String(s.id)) || seen.has(s.id) || !KINDS.includes(s.kind)) continue;
+      seen.add(s.id); out.push({ id: s.id, name: str(s.name, 24) || s.id, kind: s.kind });
+    }
+    for (const d of DEFAULT_STATUSES()) if (!out.some(s => s.kind === d.kind)) out.push(seen.has(d.id) ? Object.assign(d, { id: d.id + 'x' }) : d);   // every kind keeps at least one status
+    return out;
+  }
   function defaults() {
     return {
       version: 1, rev: 0,
       settings: { name: '', startDate: '', targetDate: '', speed: 2, dailyHours: 2, weeklyHours: 14, revisionDays: 7,
-        dayOff: 'None', restDays: [], focusSection: 'auto', theme: 'auto', lastCourse: 'namaste' },
+        dayOff: 'None', restDays: [], focusSection: 'auto', theme: 'auto', lastCourse: 'namaste', statuses: DEFAULT_STATUSES() },
       sessions: [], flags: { videos: {}, problems: {} }, custom: [], courses: [], removed: [], meta: {}, active: null, backupNudge: ''
     };
   }
@@ -32,9 +45,9 @@
       const o = {}; if (!src || typeof src !== 'object') return o;
       for (const id of Object.keys(src)) {
         const f = src[id]; if (!idOk(id) || !f || typeof f !== 'object') continue;
-        const c = {}; if (f.skip) c.skip = true;
+        const c = {}; if (f.skip) c.skip = true; if (f.prior) c.prior = true;   // prior = already known before using the tracker
         if (+f.conf >= 1 && +f.conf <= 5) c.conf = Math.round(+f.conf);
-        if (+f.speed > 0) c.speed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, +f.speed));
+        if (typeof f.st === 'string' && /^[a-z0-9]{1,12}$/.test(f.st)) c.st = f.st;   // chosen workflow status
         if (typeof f.note === 'string' && f.note) c.note = f.note.slice(0, 2000);
         o[id] = c;
       }
@@ -47,8 +60,10 @@
   function normalize(raw) {
     const d = defaults(); if (!raw || typeof raw !== 'object') return d;
     const s = Object.assign({}, d.settings, raw.settings || {});
-    s.speed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, num(+s.speed, 2))); s.dailyHours = Math.max(0, num(+s.dailyHours, 2));
+    delete s.speed;   // old files had a playback speed; estimates now use the video length
+    s.dailyHours = Math.max(0, num(+s.dailyHours, 2));
     s.weeklyHours = Math.max(0, num(+s.weeklyHours, 14)); s.revisionDays = Math.max(1, Math.round(num(+s.revisionDays, 7)));
+    s.statuses = cleanStatuses(s.statuses);
     s.startDate = ISO_DATE.test(s.startDate) ? s.startDate : ''; s.targetDate = ISO_DATE.test(s.targetDate) ? s.targetDate : '';
     s.restDays = Array.isArray(s.restDays) ? s.restDays.filter(x => ISO_DATE.test(x)) : [];
     const out = Object.assign(d, { version: 1, rev: Math.max(0, Math.floor(num(+raw.rev, 0))), settings: s });
@@ -84,7 +99,7 @@
   const COLORS = ['#6366f1', '#f97316', '#10b981', '#ec4899', '#0ea5e9', '#eab308', '#8b5cf6', '#14b8a6'];
   const slug = s => String(s || '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20);
   /* Validate and trim a course definition (from a file, an import or the data file). Returns null if unusable. */
-  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/, SPEED_MIN = 0.5, SPEED_MAX = 4;
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   const MAX_COURSES = 12; // added courses kept per data file; the UI refuses more rather than dropping them on reload
   function cleanCourse(raw) {
     if (!raw || typeof raw !== 'object' || !/^[a-z0-9-]{2,20}$/.test(String(raw.id)) || raw.id === 'namaste') return null;
@@ -93,16 +108,17 @@
     const topics = (Array.isArray(raw.topics) ? raw.topics : []).slice(0, 400).map(t => str(t, 80) || 'Topic');
     const ok = new Set(), videos = [];
     for (const v of (Array.isArray(raw.videos) ? raw.videos : []).slice(0, 4000)) {
-      if (!v || !(+v.id > 0) || ok.has(+v.id)) continue; ok.add(+v.id);
-      videos.push({ id: +v.id, sec: Math.min(secs.length - 1, Math.max(0, Math.floor(+v.sec || 0))), title: str(v.title, 160) || 'Lesson ' + v.id, len: +v.len > 0 ? Math.min(86400, Math.round(+v.len)) : null, url: url(v.url) });
+      const vid = Math.floor(+v.id); if (!v || !(vid > 0 && vid <= 9999999) || ok.has(vid)) continue; ok.add(vid);
+      videos.push({ id: vid, sec: Math.min(secs.length - 1, Math.max(0, Math.floor(+v.sec || 0))), title: str(v.title, 160) || 'Lesson ' + v.id, len: +v.len > 0 ? Math.min(86400, Math.round(+v.len)) : null, url: url(v.url) });
     }
     const pids = new Set(), problems = [];
     for (const p of (Array.isArray(raw.problems) ? raw.problems : []).slice(0, 4000)) {
-      if (!p || !(+p.id > 0) || pids.has(+p.id)) continue; pids.add(+p.id);
+      const pid = Math.floor(+p.id); if (!p || !(pid > 0 && pid <= 9999999) || pids.has(pid)) continue; pids.add(pid);
       const links = (Array.isArray(p.links) ? p.links : []).slice(0, 8).map(l => ({ l: str(l && l.l, 6), u: url(l && l.u) })).filter(l => l.u && l.l);
-      problems.push({ id: +p.id, topic: Math.min(Math.max(0, topics.length - 1), Math.max(0, Math.floor(+p.topic || 0))), name: str(p.name, 160) || 'Problem ' + p.id,
+      problems.push({ id: pid, topic: Math.min(Math.max(0, topics.length - 1), Math.max(0, Math.floor(+p.topic || 0))), name: str(p.name, 160) || 'Problem ' + p.id,
         level: ['Easy', 'Medium', 'Hard'].includes(p.level) ? p.level : 'Medium', companies: str(p.companies, 200), link: url(p.link) || (links[0] ? links[0].u : ''), editorial: url(p.editorial), links,
-        video: +p.video > 0 && ok.has(+p.video) ? +p.video : null, t: +p.t > 0 ? Math.min(86400, Math.floor(+p.t)) : 0 });
+        video: +p.video > 0 && ok.has(+p.video) ? +p.video : null, t: +p.t > 0 ? Math.min(86400, Math.floor(+p.t)) : 0,
+        num: str(p.num, 8), tags: (Array.isArray(p.tags) ? p.tags : []).slice(0, 8).map(x => str(x, 30)).filter(Boolean), pro: !!p.pro });
     }
     if (!videos.length && !problems.length) return null;
     if (!topics.length) topics.push('Problems');
@@ -136,11 +152,17 @@
     return c;
   }
   /* Give a course definition its runtime shape: namespaced ids, lookup maps, repeat detection. */
-  function prepare(def, idx) {
+  /* Each problem gets a short permanent code, e.g. NC150-017: course prefix + its number in that course. */
+  const PREFIX = { namaste: 'NM', 'strivers-a2z': 'A2Z', 'neetcode-150': 'NC150', 'blind-75': 'B75' };
+  const prefixOf = (cid, name) => (Object.hasOwn(PREFIX, cid) && PREFIX[cid]) || ((String(name).match(/[A-Za-z0-9]+/g) || []).map(w => /^\d+$/.test(w) ? w : w[0]).join('').toUpperCase().slice(0, 6) || 'C');
+  const codeOf = (prefix, rid) => prefix + '-' + (typeof rid === 'number' ? String(rid).padStart(3, '0') : String(rid).toUpperCase());
+  function prepare(def, idx, usedPrefixes) {
     const cid = def.id || 'namaste', ns = x => x == null ? x : (cid === 'namaste' ? x : cid + ':' + x);
     const c = Object.assign({}, def, { id: cid, idx: idx || 0, color: def.color || COLORS[(idx || 0) % COLORS.length], name: def.name || 'Namaste DSA' });
     c.videos = def.videos.map(v => Object.assign({}, v, { id: ns(v.id), rid: v.id, cid }));
-    c.problems = def.problems.map(p => Object.assign({}, p, { id: ns(p.id), rid: p.id, video: ns(p.video), cid }));
+    c.prefix = prefixOf(cid, c.name);
+    if (usedPrefixes) { const base = c.prefix; for (let n = 2; usedPrefixes.has(c.prefix); n++) c.prefix = base + n; usedPrefixes.add(c.prefix); }   // two courses never share codes
+    c.problems = def.problems.map(p => Object.assign({}, p, { id: ns(p.id), rid: p.id, video: ns(p.video), cid, code: codeOf(c.prefix, p.id) }));
     c.sections = def.sections.map((x, i) => Object.assign({ id: i }, x)); c.topics = def.topics.slice();
     const first = {}; c.vById = {}; c.pById = {};
     c.videos.forEach(v => { if (first[v.title] == null) first[v.title] = v.id; v.dupOf = first[v.title] !== v.id ? first[v.title] : 0; c.vById[v.id] = v; });
@@ -153,14 +175,14 @@
     for (const c of courses) { m.byId[c.id] = c; m.videos.push(...c.videos); m.problems.push(...c.problems); Object.assign(m.vById, c.vById); Object.assign(m.pById, c.pById); }
     return m;
   }
-  const customOf = (course, data) => data.custom.filter(c => c.course === course.id).map(c => ({ id: c.id, cid: course.id, topic: Math.min(c.topic, course.topics.length), name: c.name, level: c.level, companies: '', link: c.link, editorial: '', video: null, custom: true }));
+  const customOf = (course, data) => data.custom.filter(c => c.course === course.id).map(c => ({ id: c.id, cid: course.id, topic: Math.min(c.topic, course.topics.length), name: c.name, level: c.level, companies: '', link: c.link, editorial: '', video: null, custom: true, code: codeOf(course.prefix, c.id) }));
   const allProblems = (course, data) => course.problems.concat(customOf(course, data));
 
   /* ---- derive(): small steps, each returns plain data. State is rebuilt from the session log every time. ---- */
   const LEVEL_NAMES = ['Easy', 'Medium', 'Hard'];
   const MAX_STREAK_DAYS = 4000;   // 4000 days ≈ 11 years of streak look-back
   const newLv = () => ({ Easy: { total: 0, solved: 0 }, Medium: { total: 0, solved: 0 }, Hard: { total: 0, solved: 0 } });
-  const newTotals = () => ({ vTotal: 0, vDone: 0, vProg: 0, secTotal: 0, secCovered: 0, realDone: 0, realLeft: 0, pTotal: 0, pSolved: 0, pQueue: 0 });
+  const newTotals = () => ({ vTotal: 0, vDone: 0, vProg: 0, secTotal: 0, secCovered: 0, realDone: 0, realLeft: 0, pTotal: 0, pSolved: 0, pQueue: 0, vPrior: 0, pPrior: 0 });
   const newDay = () => ({ min: 0, vDone: 0, pSolved: 0, pMin: 0, vReal: 0, touched: 0, sessions: 0 });
   const bySession = (a, b) => { const x = a.date + (a.start || ''), y = b.date + (b.start || ''); return x < y ? -1 : x > y ? 1 : a.created - b.created; };
 
@@ -199,31 +221,33 @@
   }
   /* Turn the facts into a status per item, plus each solved problem's next revision date. */
   function settleStatuses(data, S) {
-    const { V, P, probs } = S, st = data.settings;
+    const { V, P, probs } = S, st = data.settings, wipOf = f => { const s = f.st && st.statuses.find(x => x.id === f.st); return !!s && s.kind === 'progress'; };
     for (const id in V) {
       const v = V[id], f = data.flags.videos[id] || {};
       if (v.status === 'repeat') continue;
-      v.status = f.skip ? 'skipped' : v.done ? 'done' : (v.pct > 0 || v.last) ? 'progress' : 'new';
-      if (v.done) v.pct = 1;
+      v.prior = !!f.prior && !f.skip && !v.done;   // real work wins over a done-before flag   // done before: counts as finished, but never as study time, streak or pace
+      v.status = f.skip ? 'skipped' : v.done || v.prior ? 'done' : (v.pct > 0 || v.last || wipOf(f)) ? 'progress' : 'new';
+      if (v.done || v.prior) v.pct = 1;
     }
     for (const p of probs) {
       const q = P[p.id], f = data.flags.problems[p.id] || {};
       const watched = p.video && V[p.video] && V[p.video].status === 'done';
-      q.status = f.skip ? 'skipped' : q.solved ? 'solved' : (q.attempts > 0 || q.minutes > 0) ? 'attempted' : watched ? 'ready' : 'new';
-      if (q.solved) {
+      q.prior = !!f.prior && !f.skip && !q.solved;
+      q.status = f.skip ? 'skipped' : q.solved || q.prior ? 'solved' : (q.attempts > 0 || q.minutes > 0 || wipOf(f)) ? 'attempted' : watched ? 'ready' : 'new';
+      if (q.solved && !q.prior) {
         const base = q.result === 'hints' || q.result === 'solution' ? 2 : st.revisionDays;
         q.due = addDays(q.lastRevised && q.lastRevised > q.solved ? q.lastRevised : q.solved, base * Math.pow(2, Math.min(q.revised, 5)));
       }
     }
   }
   /* Videos that count towards a course (not repeats, not skipped). Also credits finished videos and solved problems to their day. */
-  function creditDays(courses, S, day, speedOf) {
+  function creditDays(courses, S, day) {
     const { V, P, probs } = S, counted = {};
     for (const c of courses) {
       counted[c.id] = c.videos.filter(v => V[v.id].status !== 'repeat' && V[v.id].status !== 'skipped');
-      for (const v of counted[c.id]) { const x = V[v.id]; if (x.status !== 'done' || !x.done) continue; const d = day(x.done); d.vDone++; d.vReal += (v.len || 0) / 60 / speedOf(v.id); }
+      for (const v of counted[c.id]) { const x = V[v.id]; if (x.status !== 'done' || !x.done || x.prior) continue; const d = day(x.done); d.vDone++; d.vReal += (v.len || 0) / 60; }
     }
-    for (const p of probs) { const q = P[p.id]; if (q.status === 'solved' && q.solved) day(q.solved).pSolved++; }
+    for (const p of probs) { const q = P[p.id]; if (q.status === 'solved' && q.solved && !q.prior) day(q.solved).pSolved++; }
     return counted;
   }
   /* Streak across all courses. Rest days neither extend nor break it. */
@@ -243,15 +267,16 @@
     return { start, streak, last, isRest };
   }
   /* One course's totals, sections, topics, levels and pace (time-based when lessons have lengths, else item-based). */
-  function courseStats(c, counted, S, speedOf, today) {
+  function courseStats(c, counted, S, today) {
     const { V, P, probs } = S;
     const X = { id: c.id, T: Object.assign(newTotals(), { vTotal: counted.length }), lv: newLv(), first: null, last: null };
     X.sec = c.sections.map(s => ({ id: s.id, name: s.name, group: s.group || '', total: 0, done: 0, secTotal: 0, covered: 0, realLeft: 0, first: null, last: null }));
     for (const v of counted) {
-      const x = V[v.id], sec = X.sec[v.sec], len = v.len || 0, cov = x.status === 'done' ? len : len * x.pct, sp = speedOf(v.id), t = X.T;
-      sec.total++; sec.secTotal += len; sec.covered += cov; sec.realLeft += (len - cov) / 60 / sp;
-      t.secTotal += len; t.secCovered += cov; t.realDone += cov / 60 / sp; t.realLeft += (len - cov) / 60 / sp;
-      if (x.status === 'done') { sec.done++; t.vDone++; if (!sec.first || x.done < sec.first) sec.first = x.done; if (!sec.last || x.done > sec.last) sec.last = x.done; } else if (x.status === 'progress') t.vProg++;
+      const x = V[v.id], sec = X.sec[v.sec], len = v.len || 0, cov = x.status === 'done' ? len : len * x.pct, t = X.T;
+      sec.total++; sec.secTotal += len; sec.covered += cov; sec.realLeft += (len - cov) / 60;
+      t.secTotal += len; t.secCovered += cov; if (!x.prior) t.realDone += cov / 60; t.realLeft += (len - cov) / 60;
+      if (x.prior) t.vPrior++;
+      if (x.status === 'done') { sec.done++; t.vDone++; if (x.done && (!sec.first || x.done < sec.first)) sec.first = x.done; if (x.done && (!sec.last || x.done > sec.last)) sec.last = x.done; } else if (x.status === 'progress') t.vProg++;
       const fd = x.done || x.last; if (fd && (!X.first || fd < X.first)) X.first = fd; if (x.last && (!X.last || x.last > X.last)) X.last = x.last;
     }
     const blank = name => ({ name, total: 0, solved: 0, min: 0, nmin: 0 });
@@ -262,14 +287,14 @@
       if (q.last && (!X.first || q.last < X.first)) X.first = q.last; if (q.last && (!X.last || q.last > X.last)) X.last = q.last;
       if (q.status === 'skipped') continue;
       const t = X.T; t.pTotal++; tp.total++; X.lv[p.level].total++;
-      if (q.status === 'solved') { t.pSolved++; tp.solved++; X.lv[p.level].solved++; if (q.minutes) { tp.min += q.minutes; tp.nmin++; } }
+      if (q.status === 'solved') { t.pSolved++; tp.solved++; X.lv[p.level].solved++; if (q.prior) t.pPrior++; if (q.minutes) { tp.min += q.minutes; tp.nmin++; } }
       if (q.status === 'ready' || q.status === 'attempted') t.pQueue++;
     }
     const t = X.T;
     X.start = X.first || today; X.elapsed = Math.max(1, diff(today, X.start) + 1);
-    const itemsLeft = (t.vTotal - t.vDone) + (t.pTotal - t.pSolved), itemsDone = t.vDone + t.pSolved;
+    const itemsLeft = (t.vTotal - t.vDone) + (t.pTotal - t.pSolved), itemsDone = t.vDone + t.pSolved - t.vPrior - t.pPrior;   // pace counts only what was done here
     if (t.secTotal > 0) { X.perDay = t.realDone / X.elapsed; X.eta = t.vDone >= t.vTotal ? 'done' : X.perDay > 0 ? addDays(today, Math.ceil(t.realLeft / X.perDay)) : null; X.unit = 'hours'; }
-    else { X.perDay = itemsDone / X.elapsed; X.eta = itemsLeft <= 0 && itemsDone > 0 ? 'done' : X.perDay > 0 ? addDays(today, Math.ceil(itemsLeft / X.perDay)) : null; X.unit = 'items'; }
+    else { X.perDay = itemsDone / X.elapsed; X.eta = itemsLeft <= 0 && t.vTotal + t.pTotal > 0 ? 'done' : X.perDay > 0 ? addDays(today, Math.ceil(itemsLeft / X.perDay)) : null; X.unit = 'items'; }
     X.pct = (t.vTotal + t.pTotal) ? (t.vDone + t.pSolved) / (t.vTotal + t.pTotal) : 0;
     X.secDone = X.sec.filter(s => s.total && s.done >= s.total).length;
     return X;
@@ -281,17 +306,16 @@
     courses = Array.isArray(courses) ? courses : [courses];
     const st = data.settings, days = {};
     const day = d => days[d] || (days[d] = newDay());
-    const speedOf = id => Math.min(SPEED_MAX, Math.max(SPEED_MIN, num(+((data.flags.videos[id] || {}).speed), 0) || st.speed));
     const S = seedItems(courses, data);
     replaySessions(data.sessions, S, day);
     settleStatuses(data, S);
-    const counted = creditDays(courses, S, day, speedOf);
+    const counted = creditDays(courses, S, day);
     for (const k in days) { const d = days[k]; d.hours = (d.min > 0 ? d.min : d.vReal + d.pMin) / 60; d.active = d.hours > 0 || d.vDone > 0 || d.pSolved > 0 || d.touched > 0; }
     const { start, streak, last, isRest } = computeStreak(days, st, today);
 
     const per = {}, T = Object.assign(newTotals(), { hours: 0, activeDays: 0, secDone: 0 }), lv = newLv();
     for (const c of courses) {
-      const X = per[c.id] = courseStats(c, counted[c.id], S, speedOf, today);
+      const X = per[c.id] = courseStats(c, counted[c.id], S, today);
       for (const k in X.T) T[k] += X.T[k];
       T.secDone += X.secDone;
       for (const k of LEVEL_NAMES) { lv[k].total += X.lv[k].total; lv[k].solved += X.lv[k].solved; }
@@ -301,7 +325,7 @@
     const sumRange = (a, b, f) => { let x = 0; for (let d = a; d <= b; d = addDays(d, 1)) if (days[d]) x += f(days[d]); return x; };
     const week = { start: wk, hours: sumRange(wk, today, d => d.hours), videos: sumRange(wk, today, d => d.vDone), problems: sumRange(wk, today, d => d.pSolved), active: sumRange(wk, today, d => d.active ? 1 : 0), lastHours: sumRange(addDays(wk, -7), addDays(wk, -1), d => d.hours) };
     const f0 = courses.length ? per[courses[0].id] : { sec: [], topics: [], eta: null, perDay: 0, elapsed: 1 };   /* single-course shortcuts (tests, simple callers) */
-    return { V: S.V, P: S.P, days, start, streak, last, T, lv, per, week, probs: S.probs, speedOf, isRest, sec: f0.sec, topics: f0.topics, eta: f0.eta, perDay: f0.perDay, elapsed: f0.elapsed };
+    return { V: S.V, P: S.P, days, start, streak, last, T, lv, per, week, probs: S.probs, isRest, sec: f0.sec, topics: f0.topics, eta: f0.eta, perDay: f0.perDay, elapsed: f0.elapsed };
   }
 
   /* Lists for the dashboard / composer */
@@ -324,6 +348,6 @@
   function daysList(D, today, n) { const out = []; for (let i = n - 1; i >= 0; i--) { const d = addDays(today, -i); out.push({ date: d, hours: D.days[d] ? D.days[d].hours : 0, vDone: D.days[d] ? D.days[d].vDone : 0 }); } return out; }
   function weeksList(D, today, n) { const out = [], w0 = monday(today); for (let i = n - 1; i >= 0; i--) { const a = addDays(w0, -7 * i); let h = 0; for (let k = 0; k < 7; k++) { const d = D.days[addDays(a, k)]; if (d) h += d.hours; } out.push({ date: a, hours: h }); } return out; }
 
-  const api = { MAX_COURSES, vKey, cleanCourse, fromA2Z, importCourse, merge, COLORS, ymd, parse, addDays, diff, monday, toMin, hhmm, DOW, sessMin, fmtMin, defaults, normalize, prepare, allProblems, derive, resumeList, nextList, queueList, dueList, daysList, weeksList };
+  const api = { KINDS, DEFAULT_STATUSES, cleanStatuses, prefixOf, MAX_COURSES, vKey, cleanCourse, fromA2Z, importCourse, merge, COLORS, ymd, parse, addDays, diff, monday, toMin, hhmm, DOW, sessMin, fmtMin, defaults, normalize, prepare, allProblems, derive, resumeList, nextList, queueList, dueList, daysList, weeksList };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -25,8 +25,11 @@ STATIC = {  # whitelist: nothing else on disk can be requested
     "/core.js": ("core.js", "application/javascript; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/course.json": ("course.json", "application/json; charset=utf-8"),
-    "/courses/strivers-a2z.json": ("courses/strivers-a2z.json", "application/json; charset=utf-8"),   # ready-made course offered in "Add a course"
 }
+for _c in ("strivers-a2z", "neetcode-150", "blind-75"):   # ready-made courses, also loaded as built-ins
+    STATIC[f"/courses/{_c}.json"] = (f"courses/{_c}.json", "application/json; charset=utf-8")
+for _i in ("youtube", "leetcode", "neetcode", "github", "geeksforgeeks", "codingninjas", "takeuforward"):   # site logos for link buttons
+    STATIC[f"/icons/{_i}.png"] = (f"icons/{_i}.png", "image/png")
 LOCK = threading.Lock()
 PORT = 8765
 

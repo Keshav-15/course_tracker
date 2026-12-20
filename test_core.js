@@ -58,14 +58,14 @@ const dd = C.normalize(raw), DD = C.derive(course, dd, T); ok(DD.P.c1.status ===
 
 // hours: session minutes win, else estimate from videos + problem minutes
 r = run([mk({ date: T, minutes: 60, videos: [{ id: 2, status: 'done' }] })]); ok(Math.abs(r.D.days[T].hours - 1) < 1e-9, 'session hours win');
-r = run([mk({ date: T, videos: [{ id: 2, status: 'done' }] })]); ok(Math.abs(r.D.days[T].hours - course.vById[2].len / 60 / 2 / 60) < 1e-6, 'estimated hours at 2x');
+r = run([mk({ date: T, videos: [{ id: 2, status: 'done' }] })]); ok(Math.abs(r.D.days[T].hours - course.vById[2].len / 60 / 60) < 1e-6, 'estimated hours from video length');
 
 // pace / ETA
 r = run([mk({ date: '2026-12-18', videos: [{ id: 2, status: 'done' }, { id: 3, status: 'done' }] })]); ok(/^\d{4}-\d{2}-\d{2}$/.test(r.D.eta), 'eta');
 
 // hostile / broken input is cleaned up, never crashes
 const bad = C.normalize({ settings: { speed: 99, restDays: ['x', '2026-01-01'] }, sessions: [null, { date: 'nope' }, { date: T, videos: [{ id: -1 }, { id: 5, status: 'weird', pct: 5 }], problems: [{ id: 1, result: 'zzz' }] }] });
-ok(bad.settings.speed === 4 && bad.settings.restDays.length === 1 && bad.sessions.length === 1 && bad.sessions[0].videos.length === 1 && bad.sessions[0].videos[0].pct === 1 && bad.sessions[0].problems[0].result === 'solved', 'normalize');
+ok(bad.settings.speed === undefined && bad.settings.restDays.length === 1 && bad.sessions.length === 1 && bad.sessions[0].videos.length === 1 && bad.sessions[0].videos[0].pct === 1 && bad.sessions[0].problems[0].result === 'solved', 'normalize');
 ok(C.normalize(null).sessions.length === 0 && C.normalize('x').version === 1, 'normalize junk');
 console.log('core tests passed:', n);
 
@@ -119,11 +119,38 @@ console.log('core tests passed:', n);
   const a2z = K.importCourse(require('./courses/strivers-a2z.json'), [], 'x');
   assert.ok(a2z.problems.some(p => p.t > 0), 'timestamps survive import');
   const f = K.normalize({ version: 1, sessions: [], settings: {}, flags: { videos: { 1: { skip: 1, conf: 9, speed: 99, junk: 'x', note: 'hi' }, 'bad id!': { skip: 1 } }, problems: { 'a:1': { conf: 3 }, 7: 'nope' } } }).flags;
-  assert.deepStrictEqual(f.videos, { 1: { skip: true, speed: 4, note: 'hi' } });
+  assert.deepStrictEqual(f.videos, { 1: { skip: true, note: 'hi' } });
   assert.deepStrictEqual(f.problems, { 'a:1': { conf: 3 } });
   assert.deepStrictEqual(K.normalize({ version: 1, sessions: [], settings: {}, removed: ['namaste', 'namaste', 'x', 5, 'Bad Id'] }).removed, ['namaste', 'x'].filter(x => x.length > 1));
   assert.deepStrictEqual(K.defaults().removed, []);
   const empty = K.derive([], K.defaults(), '2026-12-20');           // a user may delete every course
   assert.strictEqual(empty.T.vTotal, 0);
+  /* "done before": finished for progress, invisible to time, streak and pace */
+  const nc = K.importCourse(require('./courses/neetcode-150.json'), [], 'x'), pc = K.prepare(nc, 0);
+  const d0 = K.defaults(); d0.settings.startDate = '2026-12-01';
+  const p1 = pc.problems[0], v1 = pc.videos[0];
+  d0.flags.problems[p1.id] = { prior: true }; d0.flags.videos[v1.id] = { prior: true };
+  const Dp = K.derive([pc], d0, '2026-12-20');
+  assert.strictEqual(Dp.P[p1.id].status, 'solved'); assert.strictEqual(Dp.V[v1.id].status, 'done');
+  assert.strictEqual(Dp.per[pc.id].T.pSolved, 1); assert.strictEqual(Dp.per[pc.id].T.vDone, 1);
+  assert.strictEqual(Dp.per[pc.id].T.pPrior, 1); assert.strictEqual(Dp.per[pc.id].T.vPrior, 1);
+  assert.strictEqual(Dp.T.hours, 0); assert.strictEqual(Dp.streak.cur, 0); assert.strictEqual(Dp.per[pc.id].perDay, 0);   // no pace from old work
+  assert.strictEqual(Dp.P[p1.id].due, null);
+  assert.ok(pc.problems.every(p => p.links.some(l => l.l === 'LC')) && pc.problems.some(p => p.tags.length));
+  assert.deepStrictEqual(K.normalize({ version: 1, sessions: [], settings: {}, flags: { problems: { 'a:1': { prior: 1, junk: 1 } } } }).flags.problems, { 'a:1': { prior: true } });
+  /* workflow statuses: a custom "progress" status makes an untouched item count as in progress; every kind keeps a status */
+  const ds = K.normalize({ settings: { statuses: [{ id: 'rev', name: 'Revising', kind: 'progress' }, { id: 'bad id', name: 'x', kind: 'todo' }, { id: 'q', name: 'q', kind: 'nope' }] } }).settings.statuses;
+  assert.ok(ds.some(s => s.id === 'rev') && K.KINDS.every(k => ds.some(s => s.kind === k)) && !ds.some(s => s.id === 'bad id' || s.id === 'q'));
+  const dw = K.defaults(); dw.settings.statuses.push({ id: 'rev', name: 'Revising', kind: 'progress' }); dw.flags.problems[p1.id] = { st: 'rev' }; dw.flags.videos[v1.id] = { st: 'rev' };
+  const Dw = K.derive([pc], dw, '2026-12-20');
+  assert.strictEqual(Dw.P[p1.id].status, 'attempted'); assert.strictEqual(Dw.V[v1.id].status, 'progress'); assert.strictEqual(Dw.T.hours, 0);
+  dw.settings.statuses = dw.settings.statuses.filter(s => s.id !== 'rev');   // deleted status: item falls back to not started
+  assert.strictEqual(K.derive([pc], dw, '2026-12-20').P[p1.id].status, 'new');
+  /* review fixes: real work beats a done-before flag; a fully done-before course is done; prefixes never collide; odd ids are dropped */
+  const dr = K.defaults(); dr.flags.problems[p1.id] = { prior: true }; dr.sessions.push({ id: 'z', date: '2026-12-20', start: '', end: '', minutes: 30, videos: [], problems: [{ id: String(p1.id), result: 'solved', minutes: 0 }], note: '', created: 1 });
+  const Dr = K.derive([pc], K.normalize(dr), '2026-12-20'); assert.strictEqual(Dr.P[p1.id].prior, false); assert.strictEqual(Dr.days['2026-12-20'].pSolved, 1);
+  const used = new Set(), a1 = K.prepare({ id: 'aaa', name: 'Data Structures', videos: [], problems: [], sections: [], topics: [] }, 0, used), a2 = K.prepare({ id: 'bbb', name: 'Dynamic Systems', videos: [], problems: [], sections: [], topics: [] }, 1, used);
+  assert.notStrictEqual(a1.prefix, a2.prefix); assert.strictEqual(K.prefixOf('constructor', 'X'), 'X');
+  const oddIds = K.importCourse({ name: 'nnn', videos: [{ id: 1.5, title: 'a' }, { id: 2, title: 'b' }], problems: [{ id: 1e9, name: 'x' }] }, [], 'nnn'); assert.deepStrictEqual(oddIds.videos.map(v => v.id), [1, 2]); assert.strictEqual(oddIds.problems.length, 0);
   console.log('cleanup tests passed');
 }

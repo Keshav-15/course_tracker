@@ -2,6 +2,11 @@
 /* DSA Tracker UI. No frameworks, no network except the local server. All user text goes through
  * textContent (never innerHTML), so notes/names can never inject markup. */
 const K = Core;
+/* ready-made courses: loaded at start as built-ins, and offered in "Add a course" when removed */
+const READY = [
+  { id: 'strivers-a2z', url: '/courses/strivers-a2z.json', name: "Striver's A2Z DSA", blurb: 'Full A2Z sheet with the YouTube playlist: real lecture lengths, problem links and video timestamps.' },
+  { id: 'neetcode-150', url: '/courses/neetcode-150.json', name: 'NeetCode 150', blurb: '150 LeetCode problems in 18 topics, easy to hard, with NeetCode video, LeetCode, NeetCode and code links.' },
+  { id: 'blind-75', url: '/courses/blind-75.json', name: 'Blind 75', blurb: 'The classic 75 interview problems with NeetCode videos and links.' }];
 let course, COURSES = [], BUILTIN = [], courseSig = '', data, D, mode = 'server', today = K.ymd(new Date());
 let infoCache = null, courseQ = '', courseTab = {}, statsCourse = '', pf = { course: 'all', topic: 'all', level: 'all', status: 'all', q: '' }, conflictRev = 0, forceNext = false, route = 'today', saveT = null, saveState = 'saved', conflict = false, ticker = null, secFilter = 'all';
 const root = document.getElementById('root');
@@ -36,6 +41,15 @@ function labelFields(scope) {
 /* a YouTube link that starts at second `t` (when given) */
 const atTime = (url, t) => t > 0 ? url + (url.includes('?') ? '&' : '?') + 't=' + Math.floor(t) : url;
 /* for a partly watched video: jump to where you stopped */
+/* a link's site, found from its host: logo + short name. Unknown sites get text only. */
+const SITES = { 'youtube.com': ['youtube', 'YT'], 'youtu.be': ['youtube', 'YT'], 'leetcode.com': ['leetcode', 'LC'], 'neetcode.io': ['neetcode', 'NC'], 'github.com': ['github', 'CODE'], 'geeksforgeeks.org': ['geeksforgeeks', 'GFG'], 'codingninjas.com': ['codingninjas', 'CN'], 'naukri.com': ['codingninjas', 'CN'], 'takeuforward.org': ['takeuforward', 'TUF'] };
+function siteOf(u, label) {
+  let host = ''; try { host = new URL(u).hostname.replace(/^www\./, ''); } catch (e) { /* keep text-only */ }
+  const s = Object.entries(SITES).find(([d]) => host === d || host.endsWith('.' + d));
+  return { icon: s ? s[1][0] : '', name: label === 'BLOG' ? 'BLOG' : s ? s[1][1] : label };
+}
+const siteIcon = icon => icon ? h('img', { class: 'sico', src: '/icons/' + icon + '.png', alt: '', width: 16, height: 16, loading: 'lazy' }) : null;
+function siteLink(u, label, big) { const s = siteOf(u, label); return h('a', { class: 'btn lnk' + (big ? '' : ' sm'), href: u, title: s.name, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, siteIcon(s.icon), s.name); }
 const watchUrl = v => { const x = D.V[v.id]; return atTime(v.url, x && x.status === 'progress' && v.len ? v.len * x.pct : 0); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const nice = s => { const d = K.parse(s); return K.DOW[d.getDay()] + ' ' + d.getDate() + ' ' + d.toLocaleString('en', { month: 'short' }); };
@@ -44,6 +58,9 @@ const pc = x => Math.round(x * 100);
 const hrs = x => (Math.round(x * 10) / 10) + 'h';
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ring = (p, label, color) => h('div', { class: 'ring', style: `--p:${p};--c:${color || 'var(--accent)'}` }, h('i', null, label));
+const codeTag = p => p.code ? h('code', { class: 'pcode' }, p.code) : null;
+const matchP = (p, q) => p.name.toLowerCase().includes(q) || (p.code || '').toLowerCase().includes(q);
+const statusPill = (st, x) => pill(x && x.prior ? 'done' : st, x && x.prior ? 'Done before' : STATUS_TXT[st]);
 const pill = (cls, text) => h('span', { class: 'pill ' + cls }, text);
 const STATUS_TXT = { done: 'Done', progress: 'In progress', new: 'Not started', skipped: 'Skipped', repeat: 'Repeat', solved: 'Solved', attempted: 'Attempted', ready: 'Ready' };
 const vTitle = id => course.vById[id] ? course.vById[id].title : '#' + id;
@@ -53,6 +70,32 @@ const secName = v => (cOf(v).sections[v.sec] || { name: '' }).name;
 const topicName = p => { const t = cOf(p).topics[p.topic]; return p.custom || t == null ? 'Other (my own)' : t; };
 const activeCourses = () => COURSES.filter(c => !(data.meta[c.id] || {}).archived);
 const multi = () => activeCourses().length > 1;
+/* A short scrolling menu under (or above) a button; closes on pick, outside click or Esc. The native one fills the screen on long lists. */
+let menuClose = null;   // only one menu is ever open
+function openMenu(btn, opts, cur, onpick, onclose) {
+  if (menuClose) menuClose();
+  const r = btn.getBoundingClientRect(), below = innerHeight - r.bottom, up = below < 240 && r.top > below;
+  const list = h('div', { class: 'dd-list', role: 'listbox', style: `left:${Math.max(8, Math.min(r.left, innerWidth - 230))}px;min-width:${Math.max(r.width, 170)}px;` + (up ? `bottom:${innerHeight - r.top + 4}px;max-height:${Math.min(300, r.top - 12)}px` : `top:${r.bottom + 4}px;max-height:${Math.min(300, below - 12)}px`) },
+    opts.map(([v, t, note]) => h('button', { type: 'button', role: 'option', class: 'dd-opt' + (v === cur ? ' on' : ''), 'aria-selected': v === cur, onclick: e => { e.stopPropagation(); close(); onpick(v, t); } }, t, note ? h('small', null, note) : null)));
+  function close() { menuClose = null; list.remove(); document.removeEventListener('click', close); document.removeEventListener('keydown', keys, true); removeEventListener('resize', close); removeEventListener('scroll', sc, true); btn.setAttribute('aria-expanded', 'false'); if (onclose) onclose(); }
+  function sc(e) { if (!list.contains(e.target)) close(); }   // page scroll closes it; scrolling the list itself does not
+  function keys(e) {   // Esc closes, arrows move, Tab leaves
+    if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus(); return; }
+    if (e.key === 'Tab') { close(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault(); const o = [...list.querySelectorAll('.dd-opt')], i = o.indexOf(document.activeElement);
+    o[e.key === 'Home' ? 0 : e.key === 'End' ? o.length - 1 : e.key === 'ArrowDown' ? Math.min(o.length - 1, i + 1) : Math.max(0, i - 1)].focus();
+  }
+  document.body.append(list); btn.setAttribute('aria-expanded', 'true'); menuClose = close;
+  setTimeout(() => { if (!list.isConnected) return; document.addEventListener('click', close); document.addEventListener('keydown', keys, true); addEventListener('resize', close); addEventListener('scroll', sc, true); const on = list.querySelector('.on') || list.querySelector('.dd-opt'); if (on) { on.scrollIntoView({ block: 'nearest' }); on.focus({ preventScroll: true }); } }, 0);
+  return close;
+}
+function dd(opts, value, onpick, label) {
+  let cur = value, closeFn = null;
+  const txt = () => (opts.find(([v]) => v === cur) || opts[0])[1];
+  const btn = h('button', { type: 'button', class: 'dd-btn', 'aria-haspopup': 'listbox', 'aria-label': label || undefined, onclick: () => { if (closeFn) closeFn(); else closeFn = openMenu(btn, opts, cur, (v, t) => { cur = v; btn.firstChild.textContent = t; onpick(v); }, () => { closeFn = null; }); } }, h('span', null, txt()), h('i', { class: 'dd-chev' }));
+  return h('div', { class: 'dd' }, btn);
+}
 const ctag = c => h('span', { class: 'ctag', style: `--cc:${c.color}` }, c.name);
 const hasLen = c => c.videos.some(v => v.len);
 /* rebuild the runtime courses whenever the set of imported courses changes */
@@ -61,9 +104,9 @@ function syncCourses() {
   if (sig === courseSig) return; courseSig = sig;
   const mine = new Set(data.courses.map(c => c.id));
   const defs = BUILTIN.filter(d => !data.removed.includes(d.id) && !mine.has(d.id)).concat(data.courses);   // built-ins first, unless the user deleted them
-  COURSES = defs.map((d, i) => K.prepare(d, i)); course = K.merge(COURSES);
+  const used = new Set(); COURSES = defs.map((d, i) => K.prepare(d, i, used)); course = K.merge(COURSES);
 }
-const realMin = v => (v.len || 0) / 60 / D.speedOf(v.id);
+const lenMin = v => (v.len || 0) / 60;   // video length: the tracker does not assume a playback speed
 
 /* ---------- persistence ---------- */
 function setSave(s) { saveState = s; const e = document.getElementById('savestat'); if (e) paintSave(e); }
@@ -96,16 +139,18 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 /* ---------- levels, badges, celebration ---------- */
 const LEVELS = [['Newcomer', 0], ['Loop learner', 100], ['Array adept', 250], ['Pointer pro', 450], ['Recursion ranger', 700], ['Hash hero', 1000], ['Tree climber', 1400], ['DP dreamer', 1900], ['Graph guru', 2500], ['DSA master', 3200]];
 function levelInfo() {
-  const T = D.T, xp = T.vDone * 10 + T.pSolved * 15 + T.activeDays * 5 + Math.floor(T.hours) * 2;
+  const T = D.T, xp = (T.vDone - T.vPrior) * 10 + (T.pSolved - T.pPrior) * 15 +   // earlier study earns no XP
+    T.activeDays * 5 + Math.floor(T.hours) * 2;
   let i = 0; while (i + 1 < LEVELS.length && xp >= LEVELS[i + 1][1]) i++;
   const lo = LEVELS[i][1], hi = LEVELS[i + 1] ? LEVELS[i + 1][1] : lo;
   return { xp, n: i + 1, name: LEVELS[i][0], next: LEVELS[i + 1] ? LEVELS[i + 1][0] : null, pct: hi > lo ? clamp((xp - lo) / (hi - lo), 0, 1) : 1, toNext: Math.max(0, hi - xp) };
 }
 function badgeList() {
   const T = D.T, s = D.streak, secDone = T.secDone;
+  const own = { vDone: T.vDone - T.vPrior, pSolved: T.pSolved - T.pPrior };   // earlier study earns no badges
   const B = (id, e, name, desc, cur, goal) => ({ id, e, name, desc, cur: Math.min(cur, goal), goal, got: cur >= goal });
-  return [B('v1', '🌱', 'First step', 'Finish 1 video', T.vDone, 1), B('v10', '📺', 'On a roll', 'Finish 10 videos', T.vDone, 10), B('v50', '🎬', 'Binge learner', 'Finish 50 videos', T.vDone, 50), B('v130', '🏔', 'Halfway there', 'Finish 130 videos', T.vDone, 130),
-    B('p1', '🧩', 'First solve', 'Solve 1 problem', T.pSolved, 1), B('p10', '⚡', 'Problem solver', 'Solve 10 problems', T.pSolved, 10), B('p50', '🔥', 'Code warrior', 'Solve 50 problems', T.pSolved, 50), B('p100', '👑', 'Century', 'Solve 100 problems', T.pSolved, 100),
+  return [B('v1', '🌱', 'First step', 'Finish 1 video', own.vDone, 1), B('v10', '📺', 'On a roll', 'Finish 10 videos', own.vDone, 10), B('v50', '🎬', 'Binge learner', 'Finish 50 videos', own.vDone, 50), B('v130', '🏔', 'Halfway there', 'Finish 130 videos', own.vDone, 130),
+    B('p1', '🧩', 'First solve', 'Solve 1 problem', own.pSolved, 1), B('p10', '⚡', 'Problem solver', 'Solve 10 problems', own.pSolved, 10), B('p50', '🔥', 'Code warrior', 'Solve 50 problems', own.pSolved, 50), B('p100', '👑', 'Century', 'Solve 100 problems', own.pSolved, 100),
     B('s3', '🔥', 'Warming up', '3-day streak', s.longest, 3), B('s7', '🚀', 'Week streak', '7-day streak', s.longest, 7), B('s30', '💎', 'Unstoppable', '30-day streak', s.longest, 30),
     B('h10', '⏱', 'Ten hours', 'Study 10 hours', Math.floor(T.hours), 10), B('h50', '🏋', 'Fifty hours', 'Study 50 hours', Math.floor(T.hours), 50), B('sec1', '🏁', 'Section clear', 'Complete a section', secDone, 1), B('sec5', '🗺', 'Explorer', 'Complete 5 sections', secDone, 5)];
 }
@@ -195,11 +240,58 @@ function purge(kind, id) {
   data.sessions = data.sessions.filter(s => !(s.quick && !s.videos.length && !s.problems.length));
   commit(); toast('Progress reset', () => restore(before));
 }
-function flag(kind, id, patch) {
+function flag(kind, id, patch) { flagQuiet(kind, id, patch); commit(); }
+/* "done before": already known from earlier study. Counts as finished but adds no time, streak or pace. A sheet-style problem carries its video with it. */
+function setPrior(items, on) {
+  for (const p of items) { flagQuiet('problems', p.id, { prior: on }); if (p.video && cOf(p).aligned) flagQuiet('videos', p.video, { prior: on }); }
+  commit();
+}
+
+/* ---------- workflow statuses (Jira-style) ----------
+   The menu on every video/problem lists the statuses from Settings. Each has a kind (todo, progress, done, prior, skip) that decides how it counts. */
+const stList = () => data.settings.statuses;
+const KIND_NAME = { todo: 'Not started', progress: 'In progress', done: 'Done', prior: 'Done before', skip: 'Skipped' };
+const KIND_CLS = { todo: 'new', progress: 'progress', done: 'done', prior: 'done', skip: 'skipped' };
+const kindOfState = x => x.prior ? 'prior' : x.status === 'skipped' ? 'skip' : x.status === 'done' || x.status === 'solved' ? 'done' : x.status === 'progress' || x.status === 'attempted' ? 'progress' : 'todo';
+function statusOf(type, id, x) {
+  const k = kindOfState(x), f = data.flags[type][id] || {}, list = stList();
+  return { k, s: list.find(y => y.id === f.st && y.kind === k) || list.find(y => y.kind === k) };   // a deleted or mismatched status falls back to the kind's main one
+}
+function setStatus(type, item, sid, after) {
+  const s = stList().find(y => y.id === sid); if (!s) return;
+  const isP = type === 'problems', x = isP ? D.P[item.id] : D.V[item.id], cur = kindOfState(x), before = snap(false, true);
+  if (statusOf(type, item.id, x).s.id === sid) return;   // already in this status
+  const main = stList().find(y => y.kind === s.kind) === s, aligned = isP && cOf(item).aligned && item.video;
+  flagQuiet(type, item.id, { skip: false, prior: false, st: s.kind === 'progress' || !main ? s.id : '' });
+  if (aligned && s.kind !== 'prior') flagQuiet('videos', item.video, { prior: false });
+  if ((s.kind === 'todo' && cur !== 'todo') || ((s.kind === 'progress' || s.kind === 'prior') && cur === 'done') || (s.kind === 'progress' && cur === 'prior')) {   // moving back: drop the logged progress (Undo brings it back)
+    const drop = [[type, item.id]].concat(aligned && s.kind === 'todo' && cur !== 'todo' ? [['videos', item.video]] : []);   // a sheet-style tick covers the video too
+    data.sessions.forEach(e => { for (const [t, id] of drop) e[t] = e[t].filter(y => String(y.id) !== String(id)); }); data.sessions = data.sessions.filter(e => !(e.quick && !e.videos.length && !e.problems.length)); }
+  if (s.kind === 'done' && cur !== 'done') data.sessions.push(newSession(isP ? solveItems(item) : { videos: [{ id: item.id, status: 'done', pct: 1 }] }));
+  if (s.kind === 'prior') { flagQuiet(type, item.id, { prior: true }); if (aligned) flagQuiet('videos', item.video, { prior: true }); }
+  if (s.kind === 'skip') flagQuiet(type, item.id, { skip: true });
+  commit(); toast('Status: ' + s.name, () => restore(before)); if (after) after();
+}
+/* the clickable status label: opens the status menu */
+function statusBtn(type, item, x, after) {
+  if (x.status === 'repeat') return statusPill(x.status, x);
+  const { k, s } = statusOf(type, item.id, x); let close = null;
+  const name = k === 'todo' && x.status === 'ready' && s === stList().find(y => y.kind === 'todo') ? 'Ready' : s.name;
+  const btn = h('button', { type: 'button', class: 'pill st-btn ' + KIND_CLS[k], 'aria-haspopup': 'listbox', title: 'Change status', onclick: e => { e.preventDefault(); if (close) close(); else close = openMenu(btn, stList().map(y => [y.id, y.name, y.kind === 'prior' ? 'counts as done, no study time' : '']), s.id, sid => setStatus(type, item, sid, after), () => { close = null; }); } }, name, h('i', { class: 'dd-chev sm' }));
+  return btn;
+}
+function deleteStatus(id) {
+  const list = stList(), i = list.findIndex(y => y.id === id), s = list[i], same = list.filter(y => y.kind === s.kind);
+  if (same.length < 2) { toast('Keep at least one "' + KIND_NAME[s.kind] + '" status.'); return; }
+  const before = snap(false, true), fb = list.slice(0, i).reverse().find(y => y.kind === s.kind) || list.slice(i + 1).find(y => y.kind === s.kind);   // the status just before it, else the next one of its kind
+  for (const t of ['videos', 'problems']) for (const key of Object.keys(data.flags[t])) { const f = data.flags[t][key]; if (f.st === id) { if (fb.kind === 'progress' || list.find(y => y.kind === fb.kind) !== fb) f.st = fb.id; else delete f.st; if (!Object.keys(f).length) delete data.flags[t][key]; } }
+  data.settings.statuses = list.filter(y => y.id !== id); commit(); toast('Removed "' + s.name + '". Its items moved to "' + fb.name + '".', () => restore(before));
+}
+function setPriorVideos(vs, on) { for (const v of vs) flagQuiet('videos', v.id, { prior: on }); commit(); }
+function flagQuiet(kind, id, patch) {
   const f = data.flags[kind][id] || (data.flags[kind][id] = {}); Object.assign(f, patch);
   for (const k of Object.keys(f)) if (f[k] === '' || f[k] === false || f[k] === 0 || f[k] == null) delete f[k];
   if (!Object.keys(f).length) delete data.flags[kind][id];
-  commit();
 }
 
 /* ---------- timer ---------- */
@@ -235,8 +327,8 @@ function composerMinutes(st, act) {
 }
 /* "3 videos (2h course → 1h real) · 2 problems" for the footer */
 function composerSummary(st) {
-  let c = 0, r = 0, nd = 0; for (const [id, v] of st.vids) { const x = course.vById[id]; if (!x || !x.len) continue; const f = v.status === 'done' ? 1 - (D.V[id] && D.V[id].status === 'progress' ? D.V[id].pct : 0) : v.pct; c += x.len / 60 * f; r += realMin(x) * f; nd++; }
-  const parts = []; if (st.vids.size) parts.push(st.vids.size + ' video' + (st.vids.size > 1 ? 's' : '') + (nd ? ' (' + K.fmtMin(c) + ' course → ' + K.fmtMin(r) + ' real)' : '')); if (st.probs.size) parts.push(st.probs.size + ' problem' + (st.probs.size > 1 ? 's' : ''));
+  let c = 0, r = 0, nd = 0; for (const [id, v] of st.vids) { const x = course.vById[id]; if (!x || !x.len) continue; const f = v.status === 'done' ? 1 - (D.V[id] && D.V[id].status === 'progress' ? D.V[id].pct : 0) : v.pct; c += x.len / 60 * f; r += lenMin(x) * f; nd++; }
+  const parts = []; if (st.vids.size) parts.push(st.vids.size + ' video' + (st.vids.size > 1 ? 's' : '') + (nd ? ' (' + K.fmtMin(c) + ' of video)' : '')); if (st.probs.size) parts.push(st.probs.size + ' problem' + (st.probs.size > 1 ? 's' : ''));
   return parts.join(' · ');
 }
 /* Empty string when the date and times are acceptable, else a message for the user. */
@@ -325,8 +417,8 @@ function openComposer(init = {}) {
       h('div', { class: 't' }, h('b', null, title), h('small', null, sub)), pill(status, STATUS_TXT[status]),
       h('span', { class: 'btn sm' + (added ? ' pri' : '') }, added ? '✓ Added' : '+ Add'));
     /* Expandable tiles: one open at a time, scrolled into view when opened. key '' = all collapsed, 'all' = the suggested tile. */
-    const revealTile = () => requestAnimationFrame(() => { const t = api.el.querySelector('.tile.open'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
-    const tile = (key, title, meta, pctDone, done, content, cur, set, sub) => h('div', { class: 'tile' + (cur === key ? ' open' : '') + (done ? ' done' : '') },
+    const revealTile = () => requestAnimationFrame(() => { const t = api.el.querySelector('.acc.open'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    const tile = (key, title, meta, pctDone, done, content, cur, set, sub) => h('div', { class: 'acc' + (cur === key ? ' open' : '') + (done ? ' done' : '') },
       h('button', { type: 'button', class: 'thead', 'aria-expanded': cur === key ? 'true' : 'false', onclick: () => set(cur === key ? '' : key) },
         h('span', { class: 'tt' }, h('b', null, (done ? '✓ ' : '') + title), sub && h('small', null, sub)), h('span', { class: 'tm' }, meta),
         pctDone != null && h('span', { class: 'tbar', 'aria-hidden': 'true' }, h('i', { style: 'width:' + pctDone + '%' })), h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')),
@@ -341,7 +433,7 @@ function openComposer(init = {}) {
     else if (st.tab === 'videos') {
       const set = k => { st.sec = k; st.q = ''; m.redraw(); revealTile(); };
       const vrow = v => { const x = D.V[v.id], added = st.vids.has(v.id);
-        return row(v.title, '#' + v.rid + ' · ' + secName(v) + ' · ' + (v.len ? K.fmtMin(v.len / 60) + ' → ' + K.fmtMin(realMin(v)) + ' at ' + D.speedOf(v.id) + 'x' : hasLen(CC) ? 'length unknown' : 'video') + (x.status === 'progress' ? ' · ' + pc(x.pct) + '% watched' : '') + (x.status === 'done' ? ' · done ' + nice(x.done) : ''), x.status,
+        return row(v.title, '#' + v.rid + ' · ' + secName(v) + ' · ' + (v.len ? K.fmtMin(v.len / 60) : hasLen(CC) ? 'length unknown' : 'video') + (x.status === 'progress' ? ' · ' + pc(x.pct) + '% watched' : '') + (x.status === 'done' ? ' · done ' + nice(x.done) : ''), x.status,
           () => added ? (st.vids.delete(v.id), persistDraft(), m.redraw()) : add('v', v.id), added); };
       if (q) { const L = CC.videos.filter(v => !v.dupOf && v.title.toLowerCase().includes(q)).slice(0, 40); L.forEach(v => sug.push(vrow(v))); if (!L.length) sug.push(h('div', { class: 'empty' }, 'No video matches.')); }
       else {
@@ -357,7 +449,7 @@ function openComposer(init = {}) {
       const prow = p => { const x = D.P[p.id], added = st.probs.has(String(p.id));
         return row(p.name, topicName(p) + ' · ' + p.level + (x.status === 'solved' && x.due && x.due <= today ? ' · revision due' : ''), x.status,
           () => added ? (st.probs.delete(String(p.id)), persistDraft(), m.redraw()) : add('p', p.id), added); };
-      if (q) { const L = S.probs.filter(p => p.name.toLowerCase().includes(q)).slice(0, 40); L.forEach(p => sug.push(prow(p))); if (!L.length) sug.push(h('div', { class: 'empty' }, 'No problem matches.')); }
+      if (q) { const L = S.probs.filter(p => matchP(p, q)).slice(0, 40); L.forEach(p => sug.push(prow(p))); if (!L.length) sug.push(h('div', { class: 'empty' }, 'No problem matches.')); }
       else {
         const Q = nextProblems(CC, 8), Dd = K.dueList(D, today, CC.id).slice(0, 4), have = new Set(Q.concat(Dd).map(p => p.id));
         const N2 = Q.length + Dd.length < 6 ? S.probs.filter(p => !have.has(p.id) && D.P[p.id].status === 'new').slice(0, 8) : [];
@@ -408,24 +500,23 @@ function openComposer(init = {}) {
 function openVideo(id) {
   const v = course.vById[id], C = cOf(v);
   modal(v.title, api => {
-    const x = D.V[id], f = data.flags.videos[id] || {}, sp = D.speedOf(id);
+    const x = D.V[id], f = data.flags.videos[id] || {};
     const related = D.probs.filter(p => p.video === id);
     return [h('header', null, h('h2', null, v.title), h('button', { class: 'x', 'aria-label': 'Close', onclick: api.close }, '×')),
       h('div', { class: 'body' },
-        h('div', { class: 'gap', style: 'margin-bottom:12px' }, pill(x.status, STATUS_TXT[x.status]), h('span', { class: 'muted' }, (multi() ? C.name + ' · ' : '') + secName(v))),
+        h('div', { class: 'gap', style: 'margin-bottom:12px' }, statusBtn('videos', v, x, api.redraw), h('span', { class: 'muted' }, (multi() ? C.name + ' · ' : '') + secName(v))),
         x.status === 'repeat' && h('div', { class: 'banner' }, 'This lecture repeats #' + course.vById[v.dupOf].rid + ' (' + secName(course.vById[v.dupOf]) + '). It is counted once, there.'),
         v.url && h('div', { class: 'gap', style: 'margin-bottom:12px' }, h('a', { class: 'btn', href: watchUrl(v), target: '_blank', rel: 'noopener noreferrer' }, D.V[v.id].status === 'progress' && v.len ? '▶ Resume on YouTube ↗' : '▶ Watch on YouTube ↗')),
         hasLen(C) && h('div', { class: 'kv' }, 'Length', h('b', null, v.len ? K.fmtMin(v.len / 60) : 'unknown')),
-        hasLen(C) && h('div', { class: 'kv' }, 'Real time at ' + sp + 'x', h('b', null, v.len ? K.fmtMin(v.len / 60 / sp) : '–')),
-        h('div', { class: 'kv' }, 'Progress', h('b', null, x.status === 'done' ? 'Done on ' + niceY(x.done) : x.pct ? pc(x.pct) + '%' + (x.last ? ' · last ' + nice(x.last) : '') : '–')),
+        h('div', { class: 'kv' }, 'Progress', h('b', null, x.prior ? 'Watched before using the tracker' : x.status === 'done' ? 'Done on ' + niceY(x.done) : x.pct ? pc(x.pct) + '%' + (x.last ? ' · last ' + nice(x.last) : '') : '–')),
         x.status !== 'repeat' && h('div', { class: 'gap', style: 'margin:14px 0' },
           x.status !== 'done' && x.status !== 'skipped' && h('button', { class: 'btn pri', onclick: () => { api.close(); quickLog('Marked done', { videos: [{ id, status: 'done', pct: 1 }] }); } }, '✓ Mark done today'),
           h('button', { class: 'btn', onclick: () => { api.close(); openComposer({ videos: [{ id, status: x.status === 'done' ? 'done' : 'progress', pct: x.pct && x.pct < 1 ? x.pct : 0.5 }] }); } }, 'Log in a session…'),
           x.status !== 'new' && x.status !== 'skipped' && h('button', { class: 'btn bad', onclick: () => { api.close(); purge('videos', id); } }, 'Reset progress')),
-        x.status !== 'repeat' && h('div', { class: 'two', style: 'margin-top:8px' },
-          hasLen(C) ? h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Speed for this video (blank = default ' + data.settings.speed + 'x)'), h('input', { type: 'number', step: 0.25, min: 0.5, max: 4, value: f.speed || '', onchange: e => { flag('videos', id, { speed: e.target.value ? clamp(+e.target.value, 0.5, 4) : 0 }); api.redraw(); } })) : h('div'),
+        x.status !== 'repeat' && h('div', { style: 'margin-top:8px' },
           h('div', { class: 'fld' }, h('label', { class: 'f' }, 'How well did you understand it?'), stars(f.conf || 0, n => { flag('videos', id, { conf: n }); api.redraw(); }))),
         x.status !== 'repeat' && h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Note'), h('textarea', { maxlength: 500, onchange: e => flag('videos', id, { note: e.target.value.trim() }) }, f.note || '')),
+        x.status !== 'repeat' && h('label', { class: 'gap', style: 'margin-bottom:6px' }, h('input', { type: 'checkbox', checked: !!f.prior, onchange: e => { setPriorVideos([v], e.target.checked); api.redraw(); } }), 'I already watched this before (counts as done, adds no study time or streak)'),
         x.status !== 'repeat' && h('label', { class: 'gap' }, h('input', { type: 'checkbox', checked: !!f.skip, onchange: e => { flag('videos', id, { skip: e.target.checked }); api.redraw(); } }), 'Skip this video (leaves all totals and estimates)'),
         related.length > 0 && h('div', { style: 'margin-top:14px' }, h('h3', { style: 'margin-bottom:6px' }, 'Practice for this lecture'), related.map(p => h('div', { class: 'row click', onclick: () => { api.close(); openProblem(p.id); } }, h('div', { class: 't' }, h('b', null, p.name), h('small', null, p.level)), pill(D.P[p.id].status, STATUS_TXT[D.P[p.id].status])))))];
   });
@@ -435,15 +526,16 @@ function openProblem(id) {
     const p = pObj(id), q = D.P[p.id], f = data.flags.problems[p.id] || {}, v = p.video ? course.vById[p.video] : null;
     return [h('header', null, h('h2', null, p.name), h('button', { class: 'x', 'aria-label': 'Close', onclick: api.close }, '×')),
       h('div', { class: 'body' },
-        h('div', { class: 'gap', style: 'margin-bottom:12px' }, pill(q.status, STATUS_TXT[q.status]), pill(p.level, p.level), h('span', { class: 'muted' }, (multi() ? cOf(p).name + ' · ' : '') + topicName(p))),
+        h('div', { class: 'gap', style: 'margin-bottom:12px' }, statusBtn('problems', p, q, api.redraw), pill(p.level, p.level), h('span', { class: 'muted' }, (multi() ? cOf(p).name + ' · ' : '') + topicName(p))),
+        (p.code || p.num || (p.tags && p.tags.length) || p.pro) && h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, [p.code, p.num ? 'LeetCode #' + p.num : '', p.pro ? 'Premium' : '', (p.tags || []).join(', ')].filter(Boolean).join(' · ')),
         p.companies && h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, 'Asked at: ' + p.companies),
         h('div', { class: 'gap', style: 'margin-bottom:12px' },
-          p.links && p.links.length ? p.links.map(l => h('a', { class: 'btn', href: l.u, target: '_blank', rel: 'noopener noreferrer' }, ({ LC: 'LeetCode', CN: 'Coding Ninjas', GFG: 'GeeksforGeeks', TUF: 'TUF+', BLOG: 'Article' }[l.l] || l.l) + ' ↗')) : p.link && h('a', { class: 'btn', href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open problem ↗'),
+          p.links && p.links.length ? p.links.map(l => siteLink(l.u, l.l, true)) : p.link && h('a', { class: 'btn', href: p.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open problem ↗'),
           p.editorial && h('a', { class: 'btn', href: p.editorial, target: '_blank', rel: 'noopener noreferrer' }, 'Editorial ↗'),
-          v && h('button', { class: 'btn', onclick: () => { api.close(); openVideo(v.id); } }, '▶ ' + (v.url ? 'Video' : 'Lecture'))),
+          v && h('button', { class: 'btn lnk', onclick: () => { api.close(); openVideo(v.id); } }, v.url ? [siteIcon('youtube'), 'Video'] : '▶ Lecture')),
         h('div', { class: 'kv' }, 'Attempts', h('b', null, q.attempts)), h('div', { class: 'kv' }, 'Time spent', h('b', null, q.minutes ? K.fmtMin(q.minutes) : '–')),
-        h('div', { class: 'kv' }, 'Solved', h('b', null, q.solved ? niceY(q.solved) + ({ hints: ' (with hints)', solution: ' (saw solution)' }[q.result] || '') : '–')),
-        q.solved && h('div', { class: 'kv' }, 'Revised ' + q.revised + '×', h('b', null, q.due <= today ? 'Due now' : 'Next ' + nice(q.due))),
+        h('div', { class: 'kv' }, 'Solved', h('b', null, q.prior ? 'Before using the tracker' : q.solved ? niceY(q.solved) + ({ hints: ' (with hints)', solution: ' (saw solution)' }[q.result] || '') : '–')),
+        q.solved && !q.prior && h('div', { class: 'kv' }, 'Revised ' + q.revised + '×', h('b', null, q.due <= today ? 'Due now' : 'Next ' + nice(q.due))),
         h('div', { class: 'gap', style: 'margin:14px 0' },
           q.status !== 'solved' && q.status !== 'skipped' && h('button', { class: 'btn pri', onclick: () => { api.close(); quickLog('Marked solved', solveItems(p)); } }, '✓ Solved today'),
           q.status === 'solved' && h('button', { class: 'btn pri', onclick: () => { api.close(); quickLog('Revision logged', { problems: [{ id: String(p.id), result: 'revised', minutes: 0 }] }); } }, '↻ Revised today'),
@@ -452,6 +544,7 @@ function openProblem(id) {
           p.custom && h('button', { class: 'btn bad', onclick: () => { { const before = snap(); data.custom = data.custom.filter(c => c.id !== p.id); delete data.flags.problems[p.id]; data.sessions.forEach(s => { s.problems = s.problems.filter(e => String(e.id) !== String(p.id)); }); data.sessions = data.sessions.filter(s => !(s.quick && !s.videos.length && !s.problems.length)); api.close(); commit(); toast('Problem deleted', () => restore(before)); } } }, 'Delete problem')),
         h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Confidence'), stars(f.conf || 0, n => { flag('problems', p.id, { conf: n }); api.redraw(); })),
         h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Note'), h('textarea', { maxlength: 500, onchange: e => flag('problems', p.id, { note: e.target.value.trim() }) }, f.note || '')),
+        h('label', { class: 'gap', style: 'margin-bottom:6px' }, h('input', { type: 'checkbox', checked: !!f.prior, onchange: e => { setPrior([p], e.target.checked); api.redraw(); } }), 'I already solved this before (counts as done, adds no study time or streak)'),
         h('label', { class: 'gap' }, h('input', { type: 'checkbox', checked: !!f.skip, onchange: e => { flag('problems', p.id, { skip: e.target.checked }); api.redraw(); } }), 'Skip this problem'))];
   });
 }
@@ -494,7 +587,7 @@ const verdictFor = c => {
   const X = D.per[c.id], eta = X.eta, target = (data.meta[c.id] || {}).target;
   return eta === 'done' ? 'Complete 🎉' : !eta ? 'Log something to see your pace' : !target ? 'Finish about ' + niceY(eta) : eta <= target ? 'Ahead of target by ' + K.diff(target, eta) + ' days' : 'Behind target by ' + K.diff(eta, target) + ' days';
 };
-const countsLine = c => { const T = D.per[c.id].T; return [T.vTotal ? T.vDone + '/' + T.vTotal + ' videos' : '', T.pTotal ? T.pSolved + '/' + T.pTotal + ' solved' : ''].filter(Boolean).join(' · '); };
+const countsLine = c => { const T = D.per[c.id].T; return [T.vTotal ? T.vDone + '/' + T.vTotal + ' videos' : '', T.pTotal ? T.pSolved + '/' + T.pTotal + ' solved' : '', T.vPrior + T.pPrior ? T.vPrior + T.pPrior + ' done before' : ''].filter(Boolean).join(' · '); };
 /* the single most useful next thing in a course */
 function nextUp(c) {
   const vid = v => ({ title: v.title, sub: secName(v), tick: () => quickLog('Marked done', { videos: [{ id: v.id, status: 'done', pct: 1 }] }), open: () => openVideo(v.id) });
@@ -506,10 +599,10 @@ function nextUp(c) {
 function courseCard(c, big) {
   const X = D.per[c.id], T = X.T, nx = nextUp(c);
   return h('div', { class: 'card ccard', style: `--cc:${c.color}` },
-    h('div', { class: 'ch' }, ring(pc(X.pct), pc(X.pct) + '%', c.color), h('div', { style: 'flex:1;min-width:0' }, h('b', null, c.name), h('div', { class: 'tiny muted' }, countsLine(c)), h('div', { class: 'tiny muted' }, verdictFor(c)))),
+    h('div', { class: 'ch' }, ring(pc(X.pct), pc(X.pct) + '%', c.color), h('div', { style: 'flex:1;min-width:0' }, h('b', null, c.name), h('div', { class: 'tiny muted' }, countsLine(c)), h('div', { class: 'tiny muted verdict' }, verdictFor(c)))),
     X.pct > 0 && big && h('div', { class: 'bar' }, h('i', { style: `width:${pc(X.pct)}%;--c:${c.color}` })),
     nx ? h('div', { class: 'nx' }, h('button', { class: 'chk', 'aria-label': 'Mark done: ' + nx.title, onclick: nx.tick }, '✓'), h('div', { class: 't', onclick: nx.open }, h('small', null, 'Next up'), h('b', null, nx.title))) : h('div', { class: 'tiny muted' }, X.pct >= 1 ? 'Course complete 🎉' : 'Nothing queued right now'),
-    h('div', { class: 'gap' }, h('a', { class: 'btn sm', href: '#course/' + c.id }, 'Open'), big && h('button', { class: 'btn sm ghost', onclick: () => openComposer({ cid: c.id }) }, '＋ Log')));
+    h('div', { class: 'gap cact' }, h('a', { class: 'btn sm', href: '#course/' + c.id }, 'Open'), big && h('button', { class: 'btn sm ghost', onclick: () => openComposer({ cid: c.id }) }, '＋ Log')));
 }
 function viewToday() {
   const T = D.T, s = D.streak, st = data.settings, wk = D.week, L = levelInfo(), act = activeCourses(), many = act.length > 1;
@@ -524,7 +617,7 @@ function viewToday() {
   for (const c of act) {
     if (!c.aligned) {
       K.resumeList(c, D).slice(0, 2).forEach(v => plan.push(item(c, v.title, 'Resume · ' + pc(D.V[v.id].pct) + '% watched · ' + secName(v), () => quickLog('Marked done', { videos: [{ id: v.id, status: 'done', pct: 1 }] }), () => openVideo(v.id), h('div', { class: 'bar', style: 'width:54px' }, h('i', { style: `width:${pc(D.V[v.id].pct)}%` })))));
-      K.nextList(c, D, data, many ? 2 : 3).forEach(v => plan.push(item(c, v.title, secName(v) + (v.len ? ' · ' + K.fmtMin(realMin(v)) + ' at ' + D.speedOf(v.id) + 'x' : ''), () => quickLog('Marked done', { videos: [{ id: v.id, status: 'done', pct: 1 }] }), () => openVideo(v.id))));
+      K.nextList(c, D, data, many ? 2 : 3).forEach(v => plan.push(item(c, v.title, secName(v) + (v.len ? ' · ' + K.fmtMin(lenMin(v)) : ''), () => quickLog('Marked done', { videos: [{ id: v.id, status: 'done', pct: 1 }] }), () => openVideo(v.id))));
     }
     nextProblems(c, many ? 2 : 3).forEach(p => plan.push(item(c, p.name, topicName(p), () => quickLog('Marked solved', solveItems(p)), () => openProblem(p.id), pill(p.level, p.level))));
   }
@@ -542,7 +635,7 @@ function viewToday() {
         h('div', { class: 'flame' }, h('b', null, '🔥 ' + s.cur), h('small', null, 'day streak'), h('div', { class: 'tiny muted' }, 'best ' + s.longest))),
       h('div', { class: 'card' }, h('h3', null, 'Level'), h('div', { class: 'lvl' }, 'Lv ' + L.n + ' · ' + L.name), h('div', { class: 'xp' }, h('div', { class: 'bar' }, h('i', { style: `width:${pc(L.pct)}%` })), h('div', { class: 'tiny muted', style: 'margin-top:6px' }, L.next ? L.toNext + ' XP to ' + L.next : 'Top level reached')))),
     h('div', { class: 'sec-title' }, 'Your courses', h('a', { href: '#courses', class: 'tiny' }, 'Manage')),
-    h('div', { class: 'grid g-auto' }, act.map(c => courseCard(c)), h('button', { class: 'card addc', onclick: openAddCourse }, h('span', null, '＋'), h('b', null, 'Add a course'), h('small', null, 'Import a JSON file or paste a list'))),
+    h('div', { class: 'grid g-courses' }, act.map(c => courseCard(c))),
     h('div', { class: 'grid g3', style: 'margin-top:14px' },
       tile('green', 'VIDEOS', T.vDone, T.vTotal, T.vTotal ? T.vDone / T.vTotal * 100 : 0, T.vProg + ' in progress' + (T.realLeft > 0 ? ' · ' + hrs(T.realLeft / 60) + ' left' : '')),
       tile('blue', 'SOLVED', T.pSolved, T.pTotal, T.pTotal ? T.pSolved / T.pTotal * 100 : 0, T.pQueue + ' in your queue'),
@@ -563,7 +656,7 @@ function viewCourses() {
   const act = activeCourses(), arch = COURSES.filter(c => (data.meta[c.id] || {}).archived);
   return h('div', null, h('div', { class: 'top' }, h('h1', null, 'Courses'), h('span', { class: 'sp' }), h('button', { class: 'btn pri', onclick: openAddCourse }, '＋ Add course')),
     h('div', { class: 'tiny muted', style: 'margin-bottom:12px' }, 'Study as many courses side by side as you like. Every session you log can mix them, and your streak and hours count across all of them.'),
-    h('div', { class: 'grid g-auto' }, act.map(c => courseCard(c, true)), h('button', { class: 'card addc', onclick: openAddCourse }, h('span', null, '＋'), h('b', null, 'Add a course'), h('small', null, 'Striver A2Z, or any list or JSON'))),
+    h('div', { class: 'grid g-courses' }, act.map(c => courseCard(c, true)), h('button', { class: 'card addc', onclick: openAddCourse }, h('span', null, '＋'), h('b', null, 'Add a course'), h('small', null, 'Striver A2Z, or any list or JSON'))),
     arch.length > 0 && [h('div', { class: 'sec-title' }, 'Archived'), h('div', { class: 'card list' }, arch.map(c => h('div', { class: 'row' }, ctag(c), h('div', { class: 't' }, h('b', null, c.name), h('small', null, countsLine(c))), h('button', { class: 'btn sm', onclick: () => { data.meta[c.id].archived = false; commit(); } }, 'Restore'))))]);
 }
 /* progress of one section (videos) or, for sheet-style courses, one topic (problems) */
@@ -577,7 +670,7 @@ function viewCourseDetail(cid, sub) {
   const draw = () => { draw0(); const cu = D.probs.filter(p => p.custom && p.cid === c.id); if (c.aligned && tab !== 'problems' && !q && cu.length) list.append(h('div', { class: 'sec-title', style: 'margin-top:14px' }, 'My own problems'), h('div', { class: 'card list' }, cu.map(sheetRow))); };
   const draw0 = () => {
     if (tab === 'problems') { setKids(list, practiceBody(c.id)); return; }
-    if (q) { const L = c.videos.filter(v => v.title.toLowerCase().includes(q)).slice(0, 60), P = c.aligned ? c.problems.filter(p => p.name.toLowerCase().includes(q)).slice(0, 60) : [];
+    if (q) { const L = c.videos.filter(v => v.title.toLowerCase().includes(q)).slice(0, 60), P = c.aligned ? c.problems.filter(p => matchP(p, q)).slice(0, 60) : [];
       setKids(list, h('div', { class: 'card list' }, c.aligned ? P.map(sheetRow) : L.map(videoRow), !(c.aligned ? P : L).length && h('div', { class: 'empty' }, 'No match'))); return; }
     const card = (S, i, cur) => { const pr = secProg(c, i), done = pr.total > 0 && pr.done >= pr.total;
       return h('div', { class: 'card sec' + (cur ? ' cur' : ''), tabindex: 0, onclick: () => { location.hash = 'course/' + c.id + '/' + i; }, onkeydown: e => { if (e.key === 'Enter') location.hash = 'course/' + c.id + '/' + i; } },
@@ -597,38 +690,45 @@ function viewCourseDetail(cid, sub) {
   return h('div', { class: 'cdetail', style: `--cc:${c.color}` }, h('div', { class: 'top' }, h('a', { class: 'btn', href: '#courses' }, '← Courses'), h('h1', null, h('i', { class: 'cdot' }), c.name), h('span', { class: 'sp' }),
       tab !== 'problems' && h('input', { type: 'text', placeholder: c.aligned ? 'Search problems…' : 'Search videos…', style: 'max-width:240px', value: courseQ, oninput: e => { q = e.target.value.trim().toLowerCase(); courseQ = e.target.value; draw(); } })),
     h('div', { class: 'card gap', style: 'margin-bottom:14px;gap:16px' }, ring(pc(X.pct), pc(X.pct) + '%', c.color),
-      h('div', { style: 'flex:1;min-width:0' }, h('b', null, countsLine(c) || 'Empty course'), h('div', { class: 'tiny muted' }, (hasLen(c) ? hrs(T.secCovered / 3600) + ' of ' + hrs(T.secTotal / 3600) + ' course time · ' + hrs(T.realLeft / 60) + ' left at your speed · ' : '') + verdictFor(c)))),
+      h('div', { style: 'flex:1;min-width:0' }, h('b', null, countsLine(c) || 'Empty course'), h('div', { class: 'tiny muted' }, (hasLen(c) ? hrs(T.secCovered / 3600) + ' of ' + hrs(T.secTotal / 3600) + ' of video · ' + hrs(T.realLeft / 60) + ' left · ' : '') + verdictFor(c)))),
     tabs.length > 1 && h('div', { class: 'seg', style: 'margin-bottom:14px' }, tabs.map(([k, t]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { courseTab[c.id] = k; render(); } }, t))), list);
 }
 function sheetRow(p) {
   const q = D.P[p.id], v = p.video ? course.vById[p.video] : null, ok = q.status === 'solved', vs = v ? D.V[v.id].status : null;
-  const link = (u, t) => h('a', { class: 'btn sm', href: u, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, t);
   return h('div', { class: 'row sheet' + (ok ? ' ok' : '') },
     h('button', { class: 'chk' + (ok ? ' on' : ''), 'aria-label': ok ? 'Solved. Open details' : 'Mark solved: ' + p.name, onclick: () => { if (ok) openProblem(p.id); else quickLog('Marked solved', solveItems(p)); } }, '✓'),
-    h('div', { class: 't', onclick: () => openProblem(p.id) }, h('b', null, p.name), h('small', null, [pill(p.level, p.level), v ? ' ▶ ' + (vs === 'done' ? 'watched' : 'not watched') : '', q.status === 'attempted' ? ' · attempted' : '', ok && q.due <= today ? ' · revision due' : ''])),
-    h('div', { class: 'links' }, v && v.url && link(atTime(v.url, p.t), '▶'), (p.links || []).map(l => link(l.u, l.l))));
+    h('div', { class: 't', onclick: () => openProblem(p.id) }, h('b', null, p.name), h('small', null, [codeTag(p), pill(p.level, p.level), statusBtn('problems', p, q), v && !q.prior ? ' ▶ ' + (vs === 'done' ? 'watched' : 'not watched') : '', q.status === 'attempted' ? ' · attempted' : '', ok && q.due && q.due <= today ? ' · revision due' : ''])),
+    h('div', { class: 'links' }, v && v.url && siteLink(atTime(v.url, p.t), 'Video'), (p.links || []).map(l => siteLink(l.u, l.l))));
 }
 function videoRow(v) {
   const x = D.V[v.id], c = cOf(v), withLen = hasLen(c);
   return h('div', { class: 'row click', onclick: () => openVideo(v.id) }, h('span', { class: 'muted tiny', style: 'width:28px' }, v.rid),
-    h('div', { class: 't' }, h('b', null, v.title), h('small', null, [multi() && !withLen ? '' : '', v.dupOf ? 'Repeat of #' + course.vById[v.dupOf].rid : (withLen ? K.fmtMin(realMin(v)) + ' at ' + D.speedOf(v.id) + 'x' : secName(v)) + (x.status === 'progress' ? ' · ' + pc(x.pct) + '% watched' : x.status === 'done' ? ' · done ' + nice(x.done) : '')])),
-    pill(x.status, STATUS_TXT[x.status]),
-    v.url && h('a', { class: 'btn sm', href: watchUrl(v), target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, '▶'),
+    h('div', { class: 't' }, h('b', null, v.title), h('small', null, [multi() && !withLen ? '' : '', v.dupOf ? 'Repeat of #' + course.vById[v.dupOf].rid : (withLen ? K.fmtMin(lenMin(v)) : secName(v)) + (x.status === 'progress' ? ' · ' + pc(x.pct) + '% watched' : x.status === 'done' ? ' · done ' + nice(x.done) : '')])),
+    statusBtn('videos', v, x),
+    v.url && siteLink(watchUrl(v), 'Video'),
     x.status !== 'done' && x.status !== 'repeat' && x.status !== 'skipped' ? h('button', { class: 'btn sm', onclick: e => { e.stopPropagation(); quickLog('Marked done', { videos: [{ id: v.id, status: 'done', pct: 1 }] }); } }, '✓') : null);
+}
+/* bulk "done before" for one section: only touches items not already finished here; a second press undoes it */
+function priorButton(c, probs, vids) {
+  const todo = probs ? probs.filter(p => !D.P[p.id].prior && D.P[p.id].status !== 'solved' && D.P[p.id].status !== 'skipped') : vids.filter(v => !D.V[v.id].prior && D.V[v.id].status !== 'done' && D.V[v.id].status !== 'skipped' && D.V[v.id].status !== 'repeat');
+  const had = probs ? probs.filter(p => D.P[p.id].prior) : vids.filter(v => D.V[v.id].prior);
+  const run = (items, on, msg) => { const before = snap(); probs ? setPrior(items, on) : setPriorVideos(items, on); toast(msg, () => restore(before)); };
+  if (todo.length) return h('button', { class: 'btn sm', title: 'Counts as finished, adds no study time or streak', onclick: () => run(todo, true, todo.length + ' marked as done before') }, '✓ I already know these (' + todo.length + ')');
+  return had.length ? h('button', { class: 'btn sm', onclick: () => run(had, false, 'Done-before marks removed') }, 'Undo done before (' + had.length + ')') : null;
 }
 function viewSection(c, i) {
   const X = D.per[c.id], S = X.sec[i]; if (!S) return h('div', { class: 'empty' }, 'Section not found');
   const back = h('a', { class: 'btn', href: '#course/' + c.id }, '← ' + c.name);
   if (c.aligned) {
     const L = c.problems.filter(p => p.topic === i).concat(D.probs.filter(p => p.custom && p.cid === c.id && p.topic === i)), t = X.topics[i];
-    return h('div', { class: 'cdetail', style: `--cc:${c.color}` }, h('div', { class: 'top' }, back, h('h1', null, S.name)),
+    return h('div', { class: 'cdetail', style: `--cc:${c.color}` }, h('div', { class: 'top' }, back, h('h1', null, S.name), h('span', { class: 'sp' }), priorButton(c, L, null)),
       h('div', { class: 'card', style: 'margin-bottom:14px' }, S.group && h('div', { class: 'tiny muted' }, S.group), h('div', { class: 'bar' }, h('i', { style: `width:${t.total ? pc(t.solved / t.total) : 0}%;--c:${c.color}` })), h('div', { class: 'tiny muted', style: 'margin-top:6px' }, `${t.solved}/${t.total} solved`)),
       h('div', { class: 'card list' }, L.map(sheetRow), !L.length && h('div', { class: 'empty' }, 'Nothing here')));
   }
   const vs = c.videos.filter(v => v.sec === i).filter(v => secFilter === 'all' || D.V[v.id].status === secFilter);
-  return h('div', { class: 'cdetail', style: `--cc:${c.color}` }, h('div', { class: 'top' }, back, h('h1', null, S.name), h('span', { class: 'sp' }),
+  return h('div', { class: 'cdetail', style: `--cc:${c.color}` }, h('div', { class: 'top' }, back, h('h1', null, S.name), h('span', { class: 'sp' }), priorButton(c, null, c.videos.filter(v => v.sec === i)),
     h('div', { class: 'chips' }, [['all', 'All'], ['progress', 'In progress'], ['new', 'Not started'], ['done', 'Done']].map(([k, t]) => h('button', { class: 'chip' + (secFilter === k ? ' on' : ''), onclick: () => { secFilter = k; render(); } }, t)))),
-    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'bar' }, h('i', { style: `width:${S.total ? pc(S.done / S.total) : 0}%;--c:${c.color}` })), h('div', { class: 'tiny muted', style: 'margin-top:6px' }, `${S.done}/${S.total} done` + (hasLen(c) ? ` · ${hrs(S.covered / 3600)} of ${hrs(S.secTotal / 3600)} course time · ${hrs(S.realLeft / 60)} left at your speed` : ''))),
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'bar' }, h('i', { style: `width:${S.total ? pc(S.done / S.total) : 0}%;--c:${c.color}` })), h('div', { class: 'tiny muted', style: 'margin-top:6px' }, `${S.done}/${S.total} done` + (hasLen(c) ? ` · ${hrs(S.covered / 3600)} of ${hrs(S.secTotal / 3600)} of video · ${hrs(S.realLeft / 60)} left` : ''))),
     h('div', { class: 'card list' }, vs.map(videoRow), !vs.length && h('div', { class: 'empty' }, 'Nothing here')));
 }
 
@@ -637,13 +737,13 @@ function practiceBody(fixed) {
   const f = pf; if (fixed) f.course = fixed;
   const list = h('div', { class: 'card list' }), cs = () => f.course === 'all' ? null : course.byId[f.course];
   const draw = () => {
-    const C = cs(), L = D.probs.filter(p => (!C || p.cid === C.id) && (!C || f.topic === 'all' || String(p.custom ? C.topics.length : p.topic) === f.topic) && (f.level === 'all' || p.level === f.level) && (f.status === 'all' || D.P[p.id].status === f.status) && (!f.q || p.name.toLowerCase().includes(f.q)));
+    const C = cs(), L = D.probs.filter(p => (!C || p.cid === C.id) && (!C || f.topic === 'all' || String(p.custom ? C.topics.length : p.topic) === f.topic) && (f.level === 'all' || p.level === f.level) && (f.status === 'all' || D.P[p.id].status === f.status) && (!f.q || matchP(p, f.q)));
     setKids(list, ...L.slice(0, 400).map(p => { const q = D.P[p.id]; return h('div', { class: 'row click', onclick: () => openProblem(p.id) },
       !C && multi() && ctag(cOf(p)),
-      h('div', { class: 't' }, h('b', null, p.name), h('small', null, topicName(p) + (q.status === 'solved' && q.due <= today ? ' · revision due' : ''))), pill(p.level, p.level), pill(q.status, STATUS_TXT[q.status]),
+      h('div', { class: 't' }, h('b', null, p.name), h('small', null, [codeTag(p), topicName(p) + (q.status === 'solved' && q.due && q.due <= today ? ' · revision due' : '')])), pill(p.level, p.level), statusBtn('problems', p, q),
       p.link ? h('a', { class: 'btn sm', href: p.link, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, 'Open ↗') : null); }), L.length > 400 ? h('div', { class: 'empty' }, 'Showing the first 400. Narrow the filters.') : null, L.length ? null : h('div', { class: 'empty' }, 'No problems match these filters'));
   };
-  const sel = (key, opts) => h('select', { style: 'width:auto', onchange: e => { f[key] = e.target.value; if (key === 'course') { f.topic = 'all'; render(); return; } draw(); } }, opts.map(([v, t]) => h('option', { value: v, selected: f[key] === v }, t)));
+  const sel = (key, opts) => dd(opts, f[key], v => { f[key] = v; if (key === 'course') { f.topic = 'all'; render(); return; } draw(); }, key);
   draw(); const C = cs();
   return h('div', null, h('div', { class: 'gap', style: 'margin-bottom:12px' }, h('input', { type: 'text', placeholder: 'Search problems…', value: f.q, style: 'max-width:220px', oninput: e => { f.q = e.target.value.trim().toLowerCase(); draw(); } }),
     !fixed && multi() && sel('course', [['all', 'All courses']].concat(activeCourses().map(c => [c.id, c.name]))),
@@ -743,8 +843,8 @@ function viewStats() {
       h('div', { class: 'card' }, h('h3', null, 'Hours per day – last 30 days'), bars(d30, mx(d30), x => nice(x.date) + ': ' + hrs(x.hours))),
       h('div', { class: 'card' }, h('h3', null, 'Hours per week – last 12 weeks (target ' + st.weeklyHours + 'h)'), bars(w12, Math.max(mx(w12), st.weeklyHours), x => 'Week of ' + nice(x.date) + ': ' + hrs(x.hours)))),
     h('div', { class: 'grid g3', style: 'margin-top:14px' },
-      h('div', { class: 'card' }, h('h3', null, 'Totals'), h('div', { class: 'kv' }, 'Hours studied', h('b', null, hrs(T.hours))), h('div', { class: 'kv' }, 'Active days', h('b', null, T.activeDays)), h('div', { class: 'kv' }, 'Avg per active day', h('b', null, hrs(avg))), h('div', { class: 'kv' }, 'Sessions', h('b', null, data.sessions.filter(s => !s.quick).length)), h('div', { class: 'kv' }, 'Longest streak', h('b', null, D.streak.longest + ' days'))),
-      h('div', { class: 'card' }, h('h3', null, 'Pace'), h('div', { class: 'kv' }, 'Started', h('b', null, niceY(D.start))), T.secTotal > 0 && h('div', { class: 'kv' }, 'Real watch time so far', h('b', null, hrs(T.realDone / 60))), T.secTotal > 0 && h('div', { class: 'kv' }, 'Real time left', h('b', null, hrs(T.realLeft / 60))), activeCourses().map(c => h('div', { class: 'kv' }, c.name, h('b', null, D.per[c.id].eta === 'done' ? 'Done' : D.per[c.id].eta ? niceY(D.per[c.id].eta) : '–')))),
+      h('div', { class: 'card' }, h('h3', null, 'Totals'), h('div', { class: 'kv' }, 'Hours studied', h('b', null, hrs(T.hours))), h('div', { class: 'kv' }, 'Active days', h('b', null, T.activeDays)), h('div', { class: 'kv' }, 'Avg per active day', h('b', null, hrs(avg))), h('div', { class: 'kv' }, 'Sessions', h('b', null, data.sessions.filter(s => !s.quick).length)), h('div', { class: 'kv' }, 'Longest streak', h('b', null, D.streak.longest + (D.streak.longest === 1 ? ' day' : ' days')))),
+      h('div', { class: 'card' }, h('h3', null, 'Pace'), h('div', { class: 'kv' }, 'Started', h('b', null, niceY(D.start))), T.secTotal > 0 && h('div', { class: 'kv' }, 'Video time watched', h('b', null, hrs(T.realDone / 60))), T.secTotal > 0 && h('div', { class: 'kv' }, 'Video time left', h('b', null, hrs(T.realLeft / 60))), activeCourses().map(c => h('div', { class: 'kv' }, c.name, h('b', null, D.per[c.id].eta === 'done' ? 'Done' : D.per[c.id].eta ? niceY(D.per[c.id].eta) : '–')))),
       h('div', { class: 'card' }, h('h3', null, 'By difficulty'), ['Easy', 'Medium', 'Hard'].map(lvRow), h('div', { class: 'kv' }, 'Avg time per solved', h('b', null, (() => { let m = 0, n = 0; Object.values(D.per).forEach(x => x.topics.forEach(t => { m += t.min; n += t.nmin; })); return n ? K.fmtMin(m / n) : '–'; })())))),
     multi() && h('div', { class: 'chips', style: 'margin-top:14px' }, h('span', { class: 'tiny muted' }, 'Progress by course:'), activeCourses().map(c => h('button', { class: 'chip cc' + (c.id === sc.id ? ' on' : ''), style: `--cc:${c.color}`, onclick: () => { statsCourse = c.id; render(); } }, h('i', { class: 'cdot' }), c.name))),
     h('div', { class: 'grid g2', style: 'margin-top:14px' },
@@ -760,7 +860,7 @@ function viewHistory() {
   const shown = data.sessions.filter(s => (histCourse === 'all' || sessionCourses(s).has(histCourse)) &&
     (!q || (s.note || '').toLowerCase().includes(q) || s.videos.some(e => vTitle(e.id).toLowerCase().includes(q)) || s.problems.some(e => ((pObj(e.id) || {}).name || '').toLowerCase().includes(q))));
   const by = {}; shown.forEach(s => (by[s.date] = by[s.date] || []).push(s));
-  const dates = Object.keys(by).sort().reverse(), mins = shown.reduce((a, s) => a + K.sessMin(s), 0);
+  const dates = Object.keys(by).sort().reverse(), mins = histCourse === 'all' && !q ? dates.reduce((a, d) => a + (D.days[d] ? D.days[d].hours * 60 : 0), 0) : shown.reduce((a, s) => a + K.sessMin(s), 0);   // unfiltered: same hours as the day totals, which also count quick logs
   const filters = data.sessions.length > 0 && h('div', { class: 'gap', style: 'margin-bottom:12px;flex-wrap:wrap' },
     h('input', { type: 'search', placeholder: 'Search notes, videos, problems…', 'aria-label': 'Search history', value: histQ, style: 'flex:1;min-width:180px', oninput: e => { histQ = e.target.value; clearTimeout(viewHistory.t); viewHistory.t = setTimeout(() => { const at = e.target.selectionStart; render(); const i = document.querySelector('[aria-label="Search history"]'); if (i) { i.focus(); i.setSelectionRange(at, at); } }, 250); } }),
     multi() && h('div', { class: 'chips' }, [['all', 'All courses']].concat(activeCourses().map(c => [c.id, c.name])).map(([k, t]) => h('button', { type: 'button', class: 'chip' + (histCourse === k ? ' on' : ''), onclick: () => { histCourse = k; render(); } }, t))));
@@ -806,9 +906,16 @@ async function viewSettings() {
     h('div', { class: 'grid g2' },
       h('div', { class: 'card' }, h('h3', null, 'You'), txt('name', 'Your name (optional)'), txt('startDate', 'Streak start date (blank = first entry)', 'date'),
         h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Theme'), h('select', { onchange: e => { st.theme = e.target.value; commit(); } }, [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => h('option', { value: v, selected: st.theme === v }, t))))),
-      h('div', { class: 'card' }, h('h3', null, 'Goals & speed'), h('div', { class: 'two' }, num('speed', 'Playback speed (x)', { min: 0.5, max: 4, step: 0.25 }), num('revisionDays', 'Revision interval (days)', { min: 1, max: 60 })),
+      h('div', { class: 'card' }, h('h3', null, 'Goals'), h('div', { class: 'two' }, num('revisionDays', 'Revision interval (days)', { min: 1, max: 60 })),
         h('div', { class: 'two' }, num('dailyHours', 'Daily target (hours)', { min: 0, max: 16, step: 0.5 }), num('weeklyHours', 'Weekly target (hours)', { min: 0, max: 100, step: 1 })),
-        h('div', { class: 'tiny muted' }, 'Real watch time = video length ÷ speed. Override per video in its detail dialog.')),
+        h('div', { class: 'tiny muted' }, 'Time estimates use the video length. Watch at any speed you like.')),
+      h('div', { class: 'card' }, h('h3', null, 'Statuses', h('button', { class: 'btn sm', onclick: () => { if (st.statuses.length >= 16) { toast('Up to 16 statuses.'); return; } let id; do id = 's' + Math.random().toString(36).slice(2, 6); while (st.statuses.some(y => y.id === id)); st.statuses.push({ id, name: 'New status', kind: 'progress' }); commit(); } }, '＋ Add')),
+        h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, 'The status menu on every video and problem. The type says how it counts. Deleting a status moves its items to the one before it.'),
+        st.statuses.map((s, i) => h('div', { class: 'strow' }, h('input', { type: 'text', maxlength: 24, value: s.name, 'aria-label': 'Status name', onchange: e => { s.name = e.target.value.trim() || s.name; commit(); } }),
+          dd(K.KINDS.map(k => [k, KIND_NAME[k]]), s.kind, k => { if (st.statuses.filter(y => y.kind === s.kind).length < 2) { toast('Keep at least one "' + KIND_NAME[s.kind] + '" status.'); render(); return; } s.kind = k; commit(); }, 'Type'),
+          h('button', { class: 'btn sm ghost', 'aria-label': 'Move up', disabled: i === 0, onclick: () => { [st.statuses[i - 1], st.statuses[i]] = [st.statuses[i], st.statuses[i - 1]]; commit(); } }, '↑'),
+          h('button', { class: 'btn sm ghost', 'aria-label': 'Move down', disabled: i === st.statuses.length - 1, onclick: () => { [st.statuses[i + 1], st.statuses[i]] = [st.statuses[i], st.statuses[i + 1]]; commit(); } }, '↓'),
+          h('button', { class: 'btn sm bad', 'aria-label': 'Delete status', onclick: () => deleteStatus(s.id) }, '×')))),
       h('div', { class: 'card' }, h('h3', null, 'Days off (streak pauses, never breaks)'), h('div', { class: 'two' }, h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Weekly day off'), h('select', { onchange: e => { st.dayOff = e.target.value; commit(); } }, ['None', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => h('option', { value: d, selected: st.dayOff === d }, d)))),
         h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Add a rest / holiday date'), h('input', { type: 'date', onchange: e => { if (e.target.value && !st.restDays.includes(e.target.value)) { st.restDays.push(e.target.value); commit(); } } }))), rest()),
       h('div', { class: 'card' }, h('h3', null, 'Your data'),
@@ -824,18 +931,27 @@ async function viewSettings() {
 function openAddCourse() {
   const o = { tab: 'file', def: null, err: '', file: '', name: '', text: '', kind: 'problems', lname: '' };
   const taken = () => COURSES.map(c => c.id);
-  const fromList = () => {
+  const LIST_EX = '# Arrays\nTwo Sum\nBest time to buy and sell stock\n# Strings\nValid anagram';
+  const FILE_EX = JSON.stringify({ name: 'My course', aligned: true, sections: [{ name: 'Arrays' }], topics: ['Arrays'], videos: [{ id: 1, sec: 0, title: 'Two Sum explained', len: 600, url: 'https://youtu.be/abc123' }], problems: [{ id: 1, topic: 0, name: 'Two Sum', level: 'Easy', link: 'https://leetcode.com/problems/two-sum/', video: 1 }] }, null, 2);
+  const parseList = (text, kind, name) => {
     const secs = [], vids = [], probs = []; let cur = -1;
-    for (const line of o.text.split('\n').map(x => x.trim()).filter(Boolean)) {
+    for (const line of text.split('\n').map(x => x.trim()).filter(Boolean)) {
       if (line.startsWith('#')) { secs.push({ name: line.replace(/^#+\s*/, '') || 'Section' }); cur = secs.length - 1; continue; }
       if (cur < 0) { secs.push({ name: 'Items' }); cur = 0; }
-      const t = line.replace(/^[-*\d.)\s]+/, '') || line, id = vids.length + probs.length + 1;
-      if (o.kind === 'videos') vids.push({ id, sec: cur, title: t }); else probs.push({ id, topic: cur, name: t, level: 'Medium' });
+      const t = line.replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, '') || line, id = vids.length + probs.length + 1;
+      if (kind === 'videos') vids.push({ id, sec: cur, title: t }); else probs.push({ id, topic: cur, name: t, level: 'Medium' });
     }
-    return K.importCourse({ name: o.lname, aligned: o.kind === 'problems', sections: secs, topics: secs.map(x => x.name), videos: vids, problems: probs }, taken(), o.lname);
+    return K.importCourse({ name, aligned: kind === 'problems', sections: secs, topics: secs.map(x => x.name), videos: vids, problems: probs }, taken(), name);
+  };
+  const fromList = () => parseList(o.text, o.kind, o.lname);
+  /* "what you write" next to "what you get", like a code preview */
+  const tree = def => h('div', { class: 'ex-tree' }, def.sections.slice(0, 6).map((sec, i) => { const items = def.aligned ? def.problems.filter(p => p.topic === i) : def.videos.filter(v => v.sec === i); return h('div', null, h('b', null, sec.name), h('span', { class: 'muted' }, ' · ' + items.length), items.slice(0, 4).map(it => h('div', { class: 'ex-item' }, h('span', { class: 'ex-dot' }), it.name || it.title, it.level ? pill(it.level, it.level) : null))); }));
+  const example = () => {
+    let src, out;
+    try { if (o.tab === 'list') { src = o.text.trim() || LIST_EX; out = tree(parseList(src, o.kind, 'Preview')); } else { src = FILE_EX; out = tree(K.importCourse(JSON.parse(FILE_EX), [], 'Preview')); } } catch (e) { src = o.text; out = h('div', { class: 'muted' }, e.message); }
+    return h('div', { class: 'ex' }, h('div', null, h('div', { class: 'tiny muted ex-h' }, o.tab === 'list' ? (o.text.trim() ? 'Your list' : 'Example list') : 'Example file (.json)'), h('pre', { class: 'code' }, src)), h('div', null, h('div', { class: 'tiny muted ex-h' }, 'How it will look'), out));
   };
   const load = file => { o.file = file.name; const r = new FileReader(); r.onload = () => { try { o.def = K.importCourse(JSON.parse(r.result), taken(), file.name.replace(/\.json$/i, '')); o.name = o.def.name; o.err = ''; } catch (e) { o.def = null; o.err = e.message; } m.redraw(); }; r.readAsText(file); };
-  const READY = [{ url: '/courses/strivers-a2z.json', name: "Striver's A2Z DSA", blurb: 'Full A2Z sheet with the YouTube playlist: real lecture lengths, problem links and video timestamps.' }];
   const loadReady = async r => {
     try { const res = await fetch(r.url); if (!res.ok) throw new Error('not found'); o.def = K.importCourse(await res.json(), taken(), r.name); o.name = o.def.name; o.file = r.name + ' (ready-made)'; o.err = ''; }
     catch (e) { o.def = null; o.err = 'Could not load the ready-made course: ' + e.message; }
@@ -854,15 +970,17 @@ function openAddCourse() {
         h('div', { class: 'seg', style: 'margin-bottom:14px' }, [['file', 'From a file'], ['list', 'From a list']].map(([k, t]) => h('button', { class: o.tab === k ? 'on' : '', onclick: () => { o.tab = k; o.err = ''; api.redraw(); } }, t))),
         o.tab === 'file' ? [
           h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, "Choose the course JSON: Striver's A2Z sheet (a2z.json) or this tracker's own format (see README)."),
-          READY.map(r => { const have = taken().includes('strivers-a2z') && r.url.includes('strivers-a2z'); return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('div', { class: 'gap' }, h('div', { class: 't', style: 'flex:1' }, h('b', null, r.name), h('div', { class: 'tiny muted' }, r.blurb)), h('button', { class: 'btn sm', disabled: have, onclick: () => loadReady(r) }, have ? 'Added' : 'Preview'))); }),
+          READY.map(r => { const have = taken().includes(r.id); return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('div', { class: 'gap' }, h('div', { class: 't', style: 'flex:1' }, h('b', null, r.name), h('div', { class: 'tiny muted' }, r.blurb)), h('button', { class: 'btn sm', disabled: have, onclick: () => loadReady(r) }, have ? 'Added' : 'Preview'))); }),
           h('label', { class: 'drop' }, o.file || 'Choose a .json file…', h('input', { type: 'file', accept: '.json,application/json', style: 'display:none', onchange: e => { if (e.target.files[0]) load(e.target.files[0]); } })),
           def && h('div', { class: 'card', style: 'margin-top:12px' }, h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Course name'), h('input', { type: 'text', maxlength: 60, value: o.name, oninput: e => { o.name = e.target.value; } })),
             preview(def))
         ] : [
           h('div', { class: 'tiny muted', style: 'margin-bottom:10px' }, 'One item per line. A line starting with # begins a new section.'),
           h('div', { class: 'two' }, h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Course name'), h('input', { type: 'text', maxlength: 60, value: o.lname, oninput: e => { o.lname = e.target.value; } })),
-            h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Items are'), h('select', { onchange: e => { o.kind = e.target.value; } }, [['problems', 'Problems to solve'], ['videos', 'Lessons to watch']].map(([v, t]) => h('option', { value: v, selected: o.kind === v }, t))))),
-          h('div', { class: 'fld' }, h('label', { class: 'f' }, 'List'), h('textarea', { rows: 9, placeholder: '# Arrays\nTwo Sum\nBest time to buy and sell stock\n# Strings\nValid anagram', oninput: e => { o.text = e.target.value; } }, o.text))],
+            h('div', { class: 'fld' }, h('label', { class: 'f' }, 'Items are'), dd([['problems', 'Problems to solve'], ['videos', 'Lessons to watch']], o.kind, v => { o.kind = v; if (o.ex) api.redraw(); }, 'Items are'))),
+          h('div', { class: 'fld' }, h('label', { class: 'f' }, 'List'), h('textarea', { rows: 9, placeholder: '# Arrays\nTwo Sum\nBest time to buy and sell stock\n# Strings\nValid anagram', oninput: e => { o.text = e.target.value; }, onchange: () => { if (o.ex) api.redraw(); } }, o.text))],
+        h('div', { class: 'gap', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'btn sm', 'aria-expanded': String(!!o.ex), onclick: () => { o.ex = !o.ex; api.redraw(); } }, o.ex ? 'Hide preview' : o.tab === 'list' ? 'Preview' : 'Preview example format'), o.ex && o.tab === 'list' && !o.text.trim() && h('button', { type: 'button', class: 'btn sm', onclick: () => { o.text = LIST_EX; api.redraw(); } }, 'Use this example')),
+        o.ex && example(),
         o.err && h('div', { class: 'banner bad', style: 'margin-top:12px' }, o.err)),
       h('footer', null, h('span', { class: 'sp' }), h('button', { class: 'btn', onclick: api.close }, 'Cancel'), h('button', { class: 'btn pri', disabled: o.tab === 'file' && !o.def, onclick: () => {
         try { if (data.courses.length >= K.MAX_COURSES) throw new Error('You can track up to ' + K.MAX_COURSES + ' added courses. Archive or remove one first.');
@@ -888,6 +1006,7 @@ function themeBtn() {
 }
 let renderSeq = 0;
 async function render() {
+  if (menuClose) menuClose();
   const mySeq = ++renderSeq;
   document.title = (D.streak.cur ? '🔥' + D.streak.cur + ' · ' : '') + 'DSA Tracker';
   let parts = (location.hash.slice(1) || 'today').split('/');
@@ -922,7 +1041,7 @@ setInterval(() => {
 async function boot() {
   try {
     const nm = await (await fetch('/course.json')).json(); nm.id = 'namaste'; nm.name = 'Namaste DSA'; BUILTIN = [nm];
-    try { const a = await fetch('/courses/strivers-a2z.json'); if (a.ok) BUILTIN.push(K.importCourse(await a.json(), [], '')); } catch (e) { /* optional: the tracker still works with Namaste alone */ }
+    for (const r of READY) { try { const a = await fetch(r.url); if (a.ok) BUILTIN.push(K.importCourse(await a.json(), [], '')); } catch (e) { /* optional: the tracker still works with Namaste alone */ } }
   } catch (e) { root.append(h('div', { class: 'card', style: 'margin:40px auto;max-width:520px' }, h('h2', null, 'Could not load the course data'), h('p', null, 'Open this page through the tracker server: run start.command (Mac) or start.bat (Windows), then visit http://localhost:8765'))); return; }
   try {
     const r = await fetch('/api/data');
