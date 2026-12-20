@@ -1,0 +1,140 @@
+[
+ {
+  "step_no": 1,
+  "step_title": "Learn the Basics",
+  "sub_steps": [
+   {
+    "sub_step_no": 1,
+    "sub_step_title": "Build-up Logical Thinking",
+    "topics": [
+     {
+      "id": "t1001",
+      "question_title": "Build-up problem 1",
+      "post_link": "https://takeuforward.org/x",
+      "yt_link": "https://youtu.be/abc1001",
+      "lc_link": "https://leetcode.com/problems/p1001/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1001",
+      "plus_link": "",
+      "difficulty": 0,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1002",
+      "question_title": "Build-up problem 2",
+      "post_link": "",
+      "yt_link": "https://youtu.be/abc1002",
+      "lc_link": "",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1002",
+      "plus_link": "",
+      "difficulty": 1,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1003",
+      "question_title": "Build-up problem 3",
+      "post_link": "",
+      "yt_link": "",
+      "lc_link": "https://leetcode.com/problems/p1003/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1003",
+      "plus_link": "",
+      "difficulty": 2,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     }
+    ]
+   },
+   {
+    "sub_step_no": 2,
+    "sub_step_title": "Learn Basic Recursion\nand Hashing",
+    "topics": [
+     {
+      "id": "t1004",
+      "question_title": "Learn problem 1",
+      "post_link": "https://takeuforward.org/x",
+      "yt_link": "https://youtu.be/abc1004",
+      "lc_link": "https://leetcode.com/problems/p1004/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1004",
+      "plus_link": "",
+      "difficulty": 0,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1005",
+      "question_title": "Learn problem 2",
+      "post_link": "",
+      "yt_link": "https://youtu.be/abc1005",
+      "lc_link": "",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1005",
+      "plus_link": "",
+      "difficulty": 1,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1006",
+      "question_title": "Learn problem 3",
+      "post_link": "",
+      "yt_link": "",
+      "lc_link": "https://leetcode.com/problems/p1006/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1006",
+      "plus_link": "",
+      "difficulty": 2,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "step_no": 2,
+  "step_title": "Sorting Techniques",
+  "sub_steps": [
+   {
+    "sub_step_no": 1,
+    "sub_step_title": "Sorting - I",
+    "topics": [
+     {
+      "id": "t1007",
+      "question_title": "Sorting problem 1",
+      "post_link": "https://takeuforward.org/x",
+      "yt_link": "https://youtu.be/abc1007",
+      "lc_link": "https://leetcode.com/problems/p1007/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1007",
+      "plus_link": "",
+      "difficulty": 0,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1008",
+      "question_title": "Sorting problem 2",
+      "post_link": "",
+      "yt_link": "https://youtu.be/abc1008",
+      "lc_link": "",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1008",
+      "plus_link": "",
+      "difficulty": 1,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     },
+     {
+      "id": "t1009",
+      "question_title": "Sorting problem 3",
+      "post_link": "",
+      "yt_link": "",
+      "lc_link": "https://leetcode.com/problems/p1009/",
+      "gfg_link": "",
+      "cs_link": "https://www.naukri.com/code360/problems/p1009",
+      "plus_link": "",
+      "difficulty": 2,
+      "ques_topic": "[{\"label\":\"Array\"}]"
+     }
+    ]
+   }
+  ]
+ }
+]
